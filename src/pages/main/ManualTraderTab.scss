@@ -209,6 +209,43 @@
                 font-size: 0.54rem;
             }
         }
+
+        .manual-fire-btn {
+            background: #00a86b;
+            color: #ffffff;
+            border: 1px solid #34d399;
+            border-radius: 6px;
+            padding: 4px 10px;
+            font-size: 0.72rem;
+            font-weight: 800;
+            cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
+            animation: pulseEmerald 1.2s infinite alternate;
+
+            @include mobile-or-tablet-screen {
+                font-size: 0.6rem;
+                padding: 3px 7px;
+            }
+        }
+
+        .manual-arm-btn {
+            background: rgba(99, 102, 241, 0.25);
+            color: #a5b4fc;
+            border: 1px solid #6366f1;
+            border-radius: 6px;
+            padding: 4px 10px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
+
+            @include mobile-or-tablet-screen {
+                font-size: 0.6rem;
+                padding: 3px 7px;
+            }
+        }
     }
 
     /* Transparent Digit Stats Grid */
@@ -488,7 +525,8 @@
                 border-radius: 10px;
                 box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
                 z-index: 50;
-                overflow: hidden;
+                max-height: 200px;
+                overflow-y: auto;
 
                 .blueprint-option-item {
                     padding: 10px 14px;
@@ -756,4 +794,9 @@
 @keyframes bounceCursor {
     0% { transform: translateX(-50%) translateY(0); }
     100% { transform: translateX(-50%) translateY(-4px); }
+}
+
+@keyframes pulseEmerald {
+    0% { box-shadow: 0 0 6px rgba(0, 168, 107, 0.4); }
+    100% { box-shadow: 0 0 16px rgba(52, 211, 153, 0.85); }
 }
