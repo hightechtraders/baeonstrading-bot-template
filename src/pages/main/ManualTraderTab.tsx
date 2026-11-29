@@ -13,9 +13,36 @@ interface TradeToast {
   subtitle: string;
 }
 
-const BLUEPRINT_OPTIONS: { id: StrategyPreset; label: string; defaultDigit: number }[] = [
-  { id: 'OVER_2_UNDER_7_RED_CURSOR', label: 'Over 2 / Under 7 (Red Ring)', defaultDigit: 7 },
-  { id: 'OVER_3_UNDER_6_CONSECUTIVE', label: 'Over 3 / Under 6 (2-Tick)', defaultDigit: 3 },
+const BLUEPRINT_OPTIONS: {
+  id: StrategyPreset;
+  label: string;
+  defaultDigit: number;
+  defaultDuration: number;
+}[] = [
+  {
+    id: 'OVER_1_UNDER_8_RECOVERY',
+    label: 'Over 1 / Under 8 (Safe Recovery)',
+    defaultDigit: 1,
+    defaultDuration: 1,
+  },
+  {
+    id: 'OVER_2_UNDER_7_RED_CURSOR',
+    label: 'Over 2 / Under 7 (Red Ring + Skew)',
+    defaultDigit: 7,
+    defaultDuration: 1,
+  },
+  {
+    id: 'OVER_3_UNDER_6_CONSECUTIVE',
+    label: 'Over 3 / Under 6 (Streak + Skew)',
+    defaultDigit: 3,
+    defaultDuration: 1,
+  },
+  {
+    id: 'OVER_4_UNDER_5_MOMENTUM',
+    label: 'Over 4 / Under 5 (Momentum Break)',
+    defaultDigit: 4,
+    defaultDuration: 3,
+  },
 ];
 
 function ProfessionalDigitGauge({ digit, percentage, isSelected, trendMode }) {
@@ -119,12 +146,12 @@ export default function ManualTraderTab() {
   const [isBlueprintDropdownOpen, setIsBlueprintDropdownOpen] = useState(false);
 
   const [strategyPreset, setStrategyPreset] = useState<StrategyPreset>(() => {
-    return (localStorage.getItem('trader_strategy_preset') as StrategyPreset) || 'OVER_2_UNDER_7_RED_CURSOR';
+    return (localStorage.getItem('trader_strategy_preset') as StrategyPreset) || 'OVER_3_UNDER_6_CONSECUTIVE';
   });
 
   const [targetDigit, setTargetDigit] = useState<number>(() => {
     const saved = localStorage.getItem('trader_target_digit');
-    return saved !== null ? parseInt(saved, 10) : 7;
+    return saved !== null ? parseInt(saved, 10) : 3;
   });
 
   const [contractDuration, setContractDuration] = useState<number>(() => {
@@ -139,6 +166,7 @@ export default function ManualTraderTab() {
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
   const [tradeFeedback, setTradeFeedback] = useState<string | null>(null);
   const [tradeToasts, setTradeToasts] = useState<TradeToast[]>([]);
+  const [cooldownTicksRemaining, setCooldownTicksRemaining] = useState<number>(0);
 
   const blueprintDropdownRef = useRef<HTMLDivElement | null>(null);
   const marketDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -209,6 +237,19 @@ export default function ManualTraderTab() {
     };
   }, []);
 
+  // Decrement post-trade cooldown strictly on real incoming market ticks
+  useEffect(() => {
+    const onRealTick = (e: Event) => {
+      const customEvent = e as CustomEvent<{ assetName: string }>;
+      if (customEvent.detail?.assetName === symbolCode) {
+        setCooldownTicksRemaining(prev => (prev > 0 ? prev - 1 : 0));
+      }
+    };
+
+    window.addEventListener('ai-tick-received', onRealTick);
+    return () => window.removeEventListener('ai-tick-received', onRealTick);
+  }, [symbolCode]);
+
   useEffect(() => {
     let socket: WebSocket | null = null;
 
@@ -231,6 +272,9 @@ export default function ManualTraderTab() {
             const profit = Number(poc.profit ?? 0);
             const isWin = profit > 0;
             const formattedPnL = `${profit >= 0 ? '+' : ''}${profit.toFixed(2)} ${meta.currency}`;
+
+            // Enforce 3-tick post-trade cooldown so scanner resets cleanly
+            setCooldownTicksRemaining(3);
 
             pushTradeToast(
               {
@@ -286,7 +330,8 @@ export default function ManualTraderTab() {
     targetDigit,
     contractDuration,
     manualStake,
-    strategyPreset
+    strategyPreset,
+    cooldownTicksRemaining
   );
 
   const executeManualOrder = useCallback(
@@ -404,10 +449,10 @@ export default function ManualTraderTab() {
     ]
   );
 
-  const handleSelectBlueprint = (option: { id: StrategyPreset; label: string; defaultDigit: number }) => {
+  const handleSelectBlueprint = (option: (typeof BLUEPRINT_OPTIONS)[number]) => {
     setStrategyPreset(option.id);
     setTargetDigit(option.defaultDigit);
-    setContractDuration(1);
+    setContractDuration(option.defaultDuration);
     setIsBlueprintDropdownOpen(false);
   };
 
@@ -417,6 +462,12 @@ export default function ManualTraderTab() {
   const isOverDisabled = !canBuyOver || isExecuting;
   const isUnderDisabled = !canBuyUnder || isExecuting;
   const currency = api_base?.account_info?.currency || 'USD';
+
+  const hasOppositeSwitchPrompt =
+    !signal.isReady &&
+    signal.recommendedDigit !== null &&
+    signal.recommendedDigit !== undefined &&
+    signal.recommendedDigit !== targetDigit;
 
   return (
     <div className="manual-trader-tab-container">
@@ -550,9 +601,49 @@ export default function ManualTraderTab() {
             />
             <span className="manual-status-text">AI Engine: {tradeFeedback || signal.headline}</span>
           </div>
-          <span className="manual-status-badge">
-            {isExecuting ? 'EXECUTING...' : signal.isReady ? 'SIGNAL READY' : 'LIVE FEED'}
-          </span>
+
+          {signal.isReady && signal.recommendedSide && isStakeValid && !isExecuting ? (
+            <button
+              onClick={() =>
+                executeManualOrder(signal.recommendedSide === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
+              }
+              style={{
+                background: '#00a86b',
+                color: '#ffffff',
+                border: '1px solid #34d399',
+                borderRadius: '6px',
+                padding: '4px 10px',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                boxShadow: '0 0 12px rgba(0, 168, 107, 0.6)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              ⚡ FIRE {signal.recommendedSide} {targetDigit}
+            </button>
+          ) : hasOppositeSwitchPrompt ? (
+            <button
+              onClick={() => setTargetDigit(signal.recommendedDigit!)}
+              style={{
+                background: 'rgba(99, 102, 241, 0.25)',
+                color: '#a5b4fc',
+                border: '1px solid #6366f1',
+                borderRadius: '6px',
+                padding: '4px 10px',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              🎯 ARM DIGIT {signal.recommendedDigit}
+            </button>
+          ) : (
+            <span className="manual-status-badge">
+              {isExecuting ? 'EXECUTING...' : signal.isReady ? 'SIGNAL READY' : 'LIVE FEED'}
+            </span>
+          )}
         </div>
 
         <div className="digit-stats-grid">
