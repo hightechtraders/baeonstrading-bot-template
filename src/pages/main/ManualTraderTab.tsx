@@ -321,6 +321,7 @@ export default function ManualTraderTab() {
     cursorDigit,
     payouts,
     signal,
+    marketStatuses,
     isStakeValid,
     stakeError,
     canBuyOver,
@@ -469,6 +470,10 @@ export default function ManualTraderTab() {
     signal.recommendedDigit !== undefined &&
     signal.recommendedDigit !== targetDigit;
 
+  const openMarketsCount = Object.values(marketStatuses || {}).filter(
+    m => m.status === 'READY' || m.status === 'ARMED'
+  ).length;
+
   return (
     <div className="manual-trader-tab-container">
       {tradeToasts.length > 0 && (
@@ -535,6 +540,21 @@ export default function ManualTraderTab() {
               <span className="market-type-icon">📊</span>
               <span className="market-dropdown-label">
                 Market Mode: <strong className="banner-highlight">{selectedSymbol}</strong>
+                {openMarketsCount > 0 && (
+                  <span
+                    style={{
+                      marginLeft: '8px',
+                      fontSize: '0.68rem',
+                      fontWeight: 800,
+                      color: '#34d399',
+                      background: 'rgba(16, 185, 129, 0.16)',
+                      padding: '2px 6px',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    {openMarketsCount} Open
+                  </span>
+                )}
               </span>
               <span className={`market-chevron ${isMarketDropdownOpen ? 'open' : ''}`}>›</span>
             </div>
@@ -542,19 +562,55 @@ export default function ManualTraderTab() {
 
           {isMarketDropdownOpen && (
             <div className="market-dropdown-options">
-              {markets.map(m => (
-                <div
-                  key={m.code}
-                  className={`market-option-item ${selectedSymbol === m.name ? 'active' : ''}`}
-                  onClick={() => {
-                    setSelectedSymbol(m.name);
-                    setSymbolCode(m.code);
-                    setIsMarketDropdownOpen(false);
-                  }}
-                >
-                  {m.name}
-                </div>
-              ))}
+              {markets.map(m => {
+                const mState = marketStatuses?.[m.code];
+                return (
+                  <div
+                    key={m.code}
+                    className={`market-option-item ${selectedSymbol === m.name ? 'active' : ''}`}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}
+                    onClick={() => {
+                      setSelectedSymbol(m.name);
+                      setSymbolCode(m.code);
+                      if (mState?.digit !== null && mState?.digit !== undefined) {
+                        setTargetDigit(mState.digit);
+                      }
+                      setIsMarketDropdownOpen(false);
+                    }}
+                  >
+                    <span>{m.name}</span>
+                    {mState?.status === 'READY' && (
+                      <span
+                        style={{
+                          fontSize: '0.66rem',
+                          fontWeight: 900,
+                          color: '#34d399',
+                          background: 'rgba(16, 185, 129, 0.2)',
+                          border: '1px solid rgba(52, 211, 153, 0.4)',
+                          padding: '2px 6px',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        ⚡ READY ({mState.side} {mState.digit})
+                      </span>
+                    )}
+                    {mState?.status === 'ARMED' && (
+                      <span
+                        style={{
+                          fontSize: '0.66rem',
+                          fontWeight: 800,
+                          color: '#38bdf8',
+                          background: 'rgba(56, 189, 248, 0.15)',
+                          padding: '2px 6px',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        ● OPEN ({mState.side} {mState.digit})
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -604,38 +660,17 @@ export default function ManualTraderTab() {
 
           {signal.isReady && signal.recommendedSide && isStakeValid && !isExecuting ? (
             <button
+              className="manual-fire-btn"
               onClick={() =>
                 executeManualOrder(signal.recommendedSide === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
               }
-              style={{
-                background: '#00a86b',
-                color: '#ffffff',
-                border: '1px solid #34d399',
-                borderRadius: '6px',
-                padding: '4px 10px',
-                fontSize: '0.72rem',
-                fontWeight: 800,
-                cursor: 'pointer',
-                boxShadow: '0 0 12px rgba(0, 168, 107, 0.6)',
-                whiteSpace: 'nowrap',
-              }}
             >
               ⚡ FIRE {signal.recommendedSide} {targetDigit}
             </button>
           ) : hasOppositeSwitchPrompt ? (
             <button
+              className="manual-arm-btn"
               onClick={() => setTargetDigit(signal.recommendedDigit!)}
-              style={{
-                background: 'rgba(99, 102, 241, 0.25)',
-                color: '#a5b4fc',
-                border: '1px solid #6366f1',
-                borderRadius: '6px',
-                padding: '4px 10px',
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
             >
               🎯 ARM DIGIT {signal.recommendedDigit}
             </button>
