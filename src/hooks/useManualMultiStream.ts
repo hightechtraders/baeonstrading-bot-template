@@ -1,11 +1,19 @@
+// ==========================================
+// FILE: src/hooks/useManualMultiStream.ts
+// ==========================================
 import { useState, useEffect, useRef } from 'react';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 
-export type StrategyPreset = 'OVER_2_UNDER_7_RED_CURSOR' | 'OVER_3_UNDER_6_CONSECUTIVE';
+export type StrategyPreset =
+  | 'OVER_1_UNDER_8_RECOVERY'
+  | 'OVER_2_UNDER_7_RED_CURSOR'
+  | 'OVER_3_UNDER_6_CONSECUTIVE'
+  | 'OVER_4_UNDER_5_MOMENTUM';
 
 export interface StrategySignal {
   isReady: boolean;
   recommendedSide: 'OVER' | 'UNDER' | null;
+  recommendedDigit?: number | null;
   headline: string;
   subtext: string;
 }
@@ -82,7 +90,8 @@ export function useManualMultiStream(
   targetDigit: number,
   duration: number,
   stakeInput: string | number,
-  preset: StrategyPreset
+  preset: StrategyPreset,
+  cooldownTicksRemaining = 0
 ) {
   const [tickVersion, setTickVersion] = useState(0);
   const [payouts, setPayouts] = useState<{ over: string; under: string }>({
@@ -114,8 +123,8 @@ export function useManualMultiStream(
   const isOverWinnable = targetDigit >= 0 && targetDigit < 9;
   const isUnderWinnable = targetDigit > 0 && targetDigit <= 9;
 
-  const canBuyOver = isStakeValid && isOverWinnable;
-  const canBuyUnder = isStakeValid && isUnderWinnable;
+  const canBuyOver = isStakeValid && isOverWinnable && cooldownTicksRemaining === 0;
+  const canBuyUnder = isStakeValid && isUnderWinnable && cooldownTicksRemaining === 0;
 
   // 1. Bootstrap 1,000-tick buffers and live subscriptions across all 10 volatility indices
   useEffect(() => {
@@ -295,7 +304,7 @@ export function useManualMultiStream(
     };
   }, [activeSymbol, targetDigit, duration, parsedStake, isStakeValid, isOverWinnable, isUnderWinnable, currency]);
 
-  // 3. Compute 100-tick digit distribution (matching the video's 100-tick analyzer)
+  // 3. Compute 100-tick digit distribution
   const fullBuffer = globalTickBuffers[activeSymbol] || [];
   const analysisBuffer = fullBuffer.slice(-100);
   const counts = new Array(10).fill(0);
@@ -330,14 +339,117 @@ export function useManualMultiStream(
     return { digit, percent, trend };
   });
 
-  // 4. Evaluate strategy entry rules with simultaneous opposite-side detection
+  // 4. Evaluate strategy entry rules (Streak + 100-Tick Distribution Skew)
   const evaluateSignal = (): StrategySignal => {
-    const pct = (d: number) => percentages[d] ?? 10;
-    const [prev, curr] = recentDigits.slice(-2);
+    if (cooldownTicksRemaining > 0) {
+      return {
+        isReady: false,
+        recommendedSide: null,
+        recommendedDigit: null,
+        headline: `Cooldown: letting market settle (${cooldownTicksRemaining} ticks left)...`,
+        subtext: 'Preventing back-to-back impulsive entries',
+      };
+    }
 
+    const pct = (d: number) => percentages[d] ?? 10;
+    const sumPct = (digits: number[]) =>
+      Number(digits.reduce((acc, d) => acc + pct(d), 0).toFixed(1));
+    const [d3, prev, curr] = recentDigits.slice(-3);
+
+    // =========================================================================
+    // STRATEGY 1: SAFE RECOVERY — Over 1 / Under 8 (~80% Win Rate Profile)
+    // =========================================================================
+    if (preset === 'OVER_1_UNDER_8_RECOVERY' && (targetDigit === 1 || targetDigit === 8)) {
+      const lowEdgeSkew = sumPct([0, 1]); // Baseline 20%, require <= 18%
+      const highEdgeSkew = sumPct([8, 9]); // Baseline 20%, require <= 18%
+      const twoLowEdgeHits =
+        prev !== undefined && curr !== undefined && [0, 1].includes(prev) && [0, 1].includes(curr);
+      const twoHighEdgeHits =
+        prev !== undefined && curr !== undefined && [8, 9].includes(prev) && [8, 9].includes(curr);
+
+      if (targetDigit === 1) {
+        if (lowEdgeSkew <= 18) {
+          if (twoLowEdgeHits) {
+            return {
+              isReady: true,
+              recommendedSide: 'OVER',
+              recommendedDigit: 1,
+              headline: `EXECUTE OVER 1 NOW! 2x edge dip (${prev} -> ${curr}) + [0-1] skew ${lowEdgeSkew}%`,
+              subtext: 'Safe Recovery (~80% win rate) confirmed',
+            };
+          }
+          return {
+            isReady: false,
+            recommendedSide: 'OVER',
+            recommendedDigit: 1,
+            headline: `Armed OVER 1 ([0-1] skew ${lowEdgeSkew}% <= 18%). Waiting for 2 hits in [0, 1] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
+            subtext: `0: ${pct(0)}% | 1: ${pct(1)}%`,
+          };
+        }
+        if (highEdgeSkew <= 18) {
+          return {
+            isReady: false,
+            recommendedSide: 'UNDER',
+            recommendedDigit: 8,
+            headline: `Over 1 Skew Blocked (${lowEdgeSkew}%), but UNDER 8 is Open (${highEdgeSkew}%)! Click Digit 8`,
+            subtext: `8: ${pct(8)}% | 9: ${pct(9)}%`,
+          };
+        }
+        return {
+          isReady: false,
+          recommendedSide: null,
+          recommendedDigit: null,
+          headline: `Both Sides Blocked ([0-1]: ${lowEdgeSkew}% | [8-9]: ${highEdgeSkew}% — need <= 18%)`,
+          subtext: 'Switch to another Volatility index',
+        };
+      }
+
+      if (targetDigit === 8) {
+        if (highEdgeSkew <= 18) {
+          if (twoHighEdgeHits) {
+            return {
+              isReady: true,
+              recommendedSide: 'UNDER',
+              recommendedDigit: 8,
+              headline: `EXECUTE UNDER 8 NOW! 2x edge spike (${prev} -> ${curr}) + [8-9] skew ${highEdgeSkew}%`,
+              subtext: 'Safe Recovery (~80% win rate) confirmed',
+            };
+          }
+          return {
+            isReady: false,
+            recommendedSide: 'UNDER',
+            recommendedDigit: 8,
+            headline: `Armed UNDER 8 ([8-9] skew ${highEdgeSkew}% <= 18%). Waiting for 2 hits in [8, 9] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
+            subtext: `8: ${pct(8)}% | 9: ${pct(9)}%`,
+          };
+        }
+        if (lowEdgeSkew <= 18) {
+          return {
+            isReady: false,
+            recommendedSide: 'OVER',
+            recommendedDigit: 1,
+            headline: `Under 8 Skew Blocked (${highEdgeSkew}%), but OVER 1 is Open (${lowEdgeSkew}%)! Click Digit 1`,
+            subtext: `0: ${pct(0)}% | 1: ${pct(1)}%`,
+          };
+        }
+        return {
+          isReady: false,
+          recommendedSide: null,
+          recommendedDigit: null,
+          headline: `Both Sides Blocked ([8-9]: ${highEdgeSkew}% | [0-1]: ${lowEdgeSkew}% — need <= 18%)`,
+          subtext: 'Switch to another Volatility index',
+        };
+      }
+    }
+
+    // =========================================================================
+    // STRATEGY 2: RED RING + SKEW — Over 2 / Under 7
+    // =========================================================================
     if (preset === 'OVER_2_UNDER_7_RED_CURSOR' && (targetDigit === 7 || targetDigit === 2)) {
-      const highZoneCold = pct(7) <= 10 && pct(8) <= 10 && pct(9) <= 10;
-      const lowZoneCold = pct(0) <= 10 && pct(1) <= 10 && pct(2) <= 10;
+      const highZoneSkew = sumPct([7, 8, 9]); // Baseline 30%, require <= 26%
+      const lowZoneSkew = sumPct([0, 1, 2]); // Baseline 30%, require <= 26%
+      const highZoneCold = highZoneSkew <= 26 && pct(7) <= 10 && pct(8) <= 10 && pct(9) <= 10;
+      const lowZoneCold = lowZoneSkew <= 26 && pct(0) <= 10 && pct(1) <= 10 && pct(2) <= 10;
 
       const twoUpperHits =
         prev !== undefined &&
@@ -351,31 +463,32 @@ export function useManualMultiStream(
         [0, 1, 2].includes(prev) &&
         [0, 1, 2].includes(curr);
 
-      // Active targetDigit === 7 (UNDER 7)
       if (targetDigit === 7) {
         if (highZoneCold) {
           if (twoUpperHits) {
             return {
               isReady: true,
               recommendedSide: 'UNDER',
-              headline: `EXECUTE UNDER 7 NOW! Upper digits hit twice (${prev} -> ${curr})`,
-              subtext: '7, 8, 9 <= 10% + 2-hit trigger confirmed',
+              recommendedDigit: 7,
+              headline: `EXECUTE UNDER 7 NOW! 2x hits (${prev} -> ${curr}) + [7-9] skew ${highZoneSkew}%`,
+              subtext: '7, 8, 9 cold + cumulative skew <= 26% confirmed',
             };
           }
           return {
             isReady: false,
             recommendedSide: 'UNDER',
-            headline: `Armed for UNDER 7 (7,8,9 <= 10%). Waiting for 2 hits in [7, 8, 9] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
+            recommendedDigit: 7,
+            headline: `Armed UNDER 7 ([7-9] skew ${highZoneSkew}% <= 26%). Waiting for 2 hits in [7, 8, 9] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
             subtext: `7: ${pct(7)}% | 8: ${pct(8)}% | 9: ${pct(9)}%`,
           };
         }
 
-        // Under 7 is blocked, check if Over 2 is open on this index
         if (lowZoneCold) {
           return {
             isReady: false,
             recommendedSide: 'OVER',
-            headline: `UNDER 7 Blocked, but OVER 2 is Open! Click Digit 2 to arm`,
+            recommendedDigit: 2,
+            headline: `UNDER 7 Blocked ([7-9]=${highZoneSkew}%), but OVER 2 is Open ([0-2]=${lowZoneSkew}%)! Click Digit 2`,
             subtext: `0: ${pct(0)}% | 1: ${pct(1)}% | 2: ${pct(2)}%`,
           };
         }
@@ -383,36 +496,38 @@ export function useManualMultiStream(
         return {
           isReady: false,
           recommendedSide: null,
-          headline: `Both Sides Blocked (7,8,9: ${pct(7)}/${pct(8)}/${pct(9)}% | 0,1,2: ${pct(0)}/${pct(1)}/${pct(2)}%)`,
+          recommendedDigit: null,
+          headline: `Both Sides Blocked ([7-9]: ${highZoneSkew}% | [0-2]: ${lowZoneSkew}% — need <= 26%)`,
           subtext: 'Switch to another Volatility index',
         };
       }
 
-      // Active targetDigit === 2 (OVER 2)
       if (targetDigit === 2) {
         if (lowZoneCold) {
           if (twoLowerHits) {
             return {
               isReady: true,
               recommendedSide: 'OVER',
-              headline: `EXECUTE OVER 2 NOW! Lower digits hit twice (${prev} -> ${curr})`,
-              subtext: '0, 1, 2 <= 10% + 2-hit trigger confirmed',
+              recommendedDigit: 2,
+              headline: `EXECUTE OVER 2 NOW! 2x hits (${prev} -> ${curr}) + [0-2] skew ${lowZoneSkew}%`,
+              subtext: '0, 1, 2 cold + cumulative skew <= 26% confirmed',
             };
           }
           return {
             isReady: false,
             recommendedSide: 'OVER',
-            headline: `Armed for OVER 2 (0,1,2 <= 10%). Waiting for 2 hits in [0, 1, 2] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
+            recommendedDigit: 2,
+            headline: `Armed OVER 2 ([0-2] skew ${lowZoneSkew}% <= 26%). Waiting for 2 hits in [0, 1, 2] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
             subtext: `0: ${pct(0)}% | 1: ${pct(1)}% | 2: ${pct(2)}%`,
           };
         }
 
-        // Over 2 is blocked, check if Under 7 is open on this index
         if (highZoneCold) {
           return {
             isReady: false,
             recommendedSide: 'UNDER',
-            headline: `OVER 2 Blocked, but UNDER 7 is Open! Click Digit 7 to arm`,
+            recommendedDigit: 7,
+            headline: `OVER 2 Blocked ([0-2]=${lowZoneSkew}%), but UNDER 7 is Open ([7-9]=${highZoneSkew}%)! Click Digit 7`,
             subtext: `7: ${pct(7)}% | 8: ${pct(8)}% | 9: ${pct(9)}%`,
           };
         }
@@ -420,67 +535,190 @@ export function useManualMultiStream(
         return {
           isReady: false,
           recommendedSide: null,
-          headline: `Both Sides Blocked (0,1,2: ${pct(0)}/${pct(1)}/${pct(2)}% | 7,8,9: ${pct(7)}/${pct(8)}/${pct(9)}%)`,
+          recommendedDigit: null,
+          headline: `Both Sides Blocked ([0-2]: ${lowZoneSkew}% | [7-9]: ${highZoneSkew}% — need <= 26%)`,
           subtext: 'Switch to another Volatility index',
         };
       }
     }
 
+    // =========================================================================
+    // STRATEGY 3: COMBINED STREAK + DISTRIBUTION SKEW — Over 3 / Under 6
+    // Requires: 2 consecutive ticks in [0..3] (or [6..9]) + 100-tick skew <= 35%
+    // =========================================================================
     if (preset === 'OVER_3_UNDER_6_CONSECUTIVE' && (targetDigit === 3 || targetDigit === 6)) {
+      const lowZoneSkew = sumPct([0, 1, 2, 3]); // Baseline 40%, require <= 35%
+      const highZoneSkew = sumPct([6, 7, 8, 9]); // Baseline 40%, require <= 35%
+
       const twoLowInRow =
-        prev !== undefined && curr !== undefined && [0, 1, 2].includes(prev) && [0, 1, 2].includes(curr);
+        prev !== undefined &&
+        curr !== undefined &&
+        [0, 1, 2, 3].includes(prev) &&
+        [0, 1, 2, 3].includes(curr);
+
       const twoHighInRow =
-        prev !== undefined && curr !== undefined && [7, 8, 9].includes(prev) && [7, 8, 9].includes(curr);
-      const lowDigitsCold = pct(0) < 10 && pct(1) < 10;
-      const highDigitsCold = pct(8) < 10 && pct(9) < 10;
+        prev !== undefined &&
+        curr !== undefined &&
+        [6, 7, 8, 9].includes(prev) &&
+        [6, 7, 8, 9].includes(curr);
+
+      const lowSkewValid = lowZoneSkew <= 35;
+      const highSkewValid = highZoneSkew <= 35;
 
       if (targetDigit === 3) {
-        if (twoLowInRow && lowDigitsCold) {
+        if (twoLowInRow && lowSkewValid) {
           return {
             isReady: true,
             recommendedSide: 'OVER',
-            headline: `EXECUTE OVER 3 NOW! 2 consecutive low digits (${prev} -> ${curr}) detected`,
-            subtext: 'Snap-back setup active',
+            recommendedDigit: 3,
+            headline: `EXECUTE OVER 3 NOW! Streak (${prev} -> ${curr}) + [0-3] skew at ${lowZoneSkew}% (<= 35%)`,
+            subtext: 'Streak + 100-tick skew alignment confirmed',
           };
         }
-        if (!lowDigitsCold && highDigitsCold) {
+        if (!lowSkewValid && highSkewValid) {
           return {
             isReady: false,
             recommendedSide: 'UNDER',
-            headline: `Over 3 Cold Filter Blocked, but UNDER 6 is Open! Click Digit 6 to arm`,
-            subtext: `8: ${pct(8)}% | 9: ${pct(9)}%`,
+            recommendedDigit: 6,
+            headline: `Over 3 Skew Blocked ([0-3]=${lowZoneSkew}%), but UNDER 6 is Open ([6-9]=${highZoneSkew}%)! Click Digit 6`,
+            subtext: `6-9 Skew: ${highZoneSkew}% <= 35%`,
           };
         }
         return {
           isReady: false,
           recommendedSide: 'OVER',
-          headline: `Scanning Over 3: Waiting for 2 consecutive digits in [0, 1, 2] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
-          subtext: `0: ${pct(0)}% | 1: ${pct(1)}%`,
+          recommendedDigit: 3,
+          headline: `Scanning Over 3: [0-3] skew=${lowZoneSkew}% (need <=35%) | Streak: ${prev ?? '-'} -> ${curr ?? '-'}`,
+          subtext: `0-3: ${lowZoneSkew}% | 6-9: ${highZoneSkew}%`,
         };
       }
 
       if (targetDigit === 6) {
-        if (twoHighInRow && highDigitsCold) {
+        if (twoHighInRow && highSkewValid) {
           return {
             isReady: true,
             recommendedSide: 'UNDER',
-            headline: `EXECUTE UNDER 6 NOW! 2 consecutive high digits (${prev} -> ${curr}) detected`,
-            subtext: 'Snap-back setup active',
+            recommendedDigit: 6,
+            headline: `EXECUTE UNDER 6 NOW! Streak (${prev} -> ${curr}) + [6-9] skew at ${highZoneSkew}% (<= 35%)`,
+            subtext: 'Streak + 100-tick skew alignment confirmed',
           };
         }
-        if (!highDigitsCold && lowDigitsCold) {
+        if (!highSkewValid && lowSkewValid) {
           return {
             isReady: false,
             recommendedSide: 'OVER',
-            headline: `Under 6 Cold Filter Blocked, but OVER 3 is Open! Click Digit 3 to arm`,
-            subtext: `0: ${pct(0)}% | 1: ${pct(1)}%`,
+            recommendedDigit: 3,
+            headline: `Under 6 Skew Blocked ([6-9]=${highZoneSkew}%), but OVER 3 is Open ([0-3]=${lowZoneSkew}%)! Click Digit 3`,
+            subtext: `0-3 Skew: ${lowZoneSkew}% <= 35%`,
           };
         }
         return {
           isReady: false,
           recommendedSide: 'UNDER',
-          headline: `Scanning Under 6: Waiting for 2 consecutive digits in [7, 8, 9] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
-          subtext: `8: ${pct(8)}% | 9: ${pct(9)}%`,
+          recommendedDigit: 6,
+          headline: `Scanning Under 6: [6-9] skew=${highZoneSkew}% (need <=35%) | Streak: ${prev ?? '-'} -> ${curr ?? '-'}`,
+          subtext: `6-9: ${highZoneSkew}% | 0-3: ${lowZoneSkew}%`,
+        };
+      }
+    }
+
+    // =========================================================================
+    // STRATEGY 4: MOMENTUM BREAK — Over 4 / Under 5 (~95% Payout Profile)
+    // Requires: Half-ring dominance >= 58% + 2-tick counter-pullback breaking back
+    // =========================================================================
+    if (preset === 'OVER_4_UNDER_5_MOMENTUM' && (targetDigit === 4 || targetDigit === 5)) {
+      const upperHalfSkew = sumPct([5, 6, 7, 8, 9]); // Baseline 50%, require >= 58%
+      const lowerHalfSkew = sumPct([0, 1, 2, 3, 4]); // Baseline 50%, require >= 58%
+
+      // Pullback of 2 low digits [0..4] followed by immediate break back into [5..9]
+      const upperBreakTriggered =
+        d3 !== undefined &&
+        prev !== undefined &&
+        curr !== undefined &&
+        d3 <= 4 &&
+        prev <= 4 &&
+        curr >= 5;
+
+      // Pullback of 2 high digits [5..9] followed by immediate break back into [0..4]
+      const lowerBreakTriggered =
+        d3 !== undefined &&
+        prev !== undefined &&
+        curr !== undefined &&
+        d3 >= 5 &&
+        prev >= 5 &&
+        curr <= 4;
+
+      if (targetDigit === 4) {
+        if (upperHalfSkew >= 58) {
+          if (upperBreakTriggered) {
+            return {
+              isReady: true,
+              recommendedSide: 'OVER',
+              recommendedDigit: 4,
+              headline: `EXECUTE OVER 4 NOW! [5-9] dominance ${upperHalfSkew}% + pullback break (${d3}->${prev}->${curr})`,
+              subtext: 'High-payout momentum continuation confirmed',
+            };
+          }
+          return {
+            isReady: false,
+            recommendedSide: 'OVER',
+            recommendedDigit: 4,
+            headline: `Armed OVER 4 ([5-9]=${upperHalfSkew}% >= 58%). Waiting for 2 low ticks + break >= 5`,
+            subtext: `Last 3: ${d3 ?? '-'} -> ${prev ?? '-'} -> ${curr ?? '-'}`,
+          };
+        }
+        if (lowerHalfSkew >= 58) {
+          return {
+            isReady: false,
+            recommendedSide: 'UNDER',
+            recommendedDigit: 5,
+            headline: `Over 4 Blocked ([5-9]=${upperHalfSkew}%), but UNDER 5 is Open ([0-4]=${lowerHalfSkew}%)! Click Digit 5`,
+            subtext: `0-4 Dominance: ${lowerHalfSkew}%`,
+          };
+        }
+        return {
+          isReady: false,
+          recommendedSide: null,
+          recommendedDigit: null,
+          headline: `Scanning Momentum: [5-9]=${upperHalfSkew}% vs [0-4]=${lowerHalfSkew}% (Need >= 58%)`,
+          subtext: 'Switch to Volatility 75 (1s) or 100 for stronger skew',
+        };
+      }
+
+      if (targetDigit === 5) {
+        if (lowerHalfSkew >= 58) {
+          if (lowerBreakTriggered) {
+            return {
+              isReady: true,
+              recommendedSide: 'UNDER',
+              recommendedDigit: 5,
+              headline: `EXECUTE UNDER 5 NOW! [0-4] dominance ${lowerHalfSkew}% + pullback break (${d3}->${prev}->${curr})`,
+              subtext: 'High-payout momentum continuation confirmed',
+            };
+          }
+          return {
+            isReady: false,
+            recommendedSide: 'UNDER',
+            recommendedDigit: 5,
+            headline: `Armed UNDER 5 ([0-4]=${lowerHalfSkew}% >= 58%). Waiting for 2 high ticks + break <= 4`,
+            subtext: `Last 3: ${d3 ?? '-'} -> ${prev ?? '-'} -> ${curr ?? '-'}`,
+          };
+        }
+        if (upperHalfSkew >= 58) {
+          return {
+            isReady: false,
+            recommendedSide: 'OVER',
+            recommendedDigit: 4,
+            headline: `Under 5 Blocked ([0-4]=${lowerHalfSkew}%), but OVER 4 is Open ([5-9]=${upperHalfSkew}%)! Click Digit 4`,
+            subtext: `5-9 Dominance: ${upperHalfSkew}%`,
+          };
+        }
+        return {
+          isReady: false,
+          recommendedSide: null,
+          recommendedDigit: null,
+          headline: `Scanning Momentum: [0-4]=${lowerHalfSkew}% vs [5-9]=${upperHalfSkew}% (Need >= 58%)`,
+          subtext: 'Switch to Volatility 75 (1s) or 100 for stronger skew',
         };
       }
     }
@@ -488,8 +726,9 @@ export function useManualMultiStream(
     return {
       isReady: false,
       recommendedSide: null,
+      recommendedDigit: null,
       headline: `Live 100-tick stream active on ${activeSymbol} (Last digits: ${recentDigits.join(' -> ')})`,
-      subtext: 'Select Digit 2, 3, 6, or 7 for preset triggers',
+      subtext: 'Select matching target digit for active blueprint',
     };
   };
 
