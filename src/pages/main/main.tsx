@@ -845,59 +845,108 @@ const AppWrapper = observer(() => {
         };
     }, [active_tab, is_loading]);
 
-    const injectCustomFreeBotXml = React.useCallback((symbol: string): boolean => {
-        try {
-            const Blockly = (window as any).Blockly;
-            const workspace =
-                Blockly?.derivWorkspace ||
-                Blockly?.mainWorkspace ||
-                (typeof Blockly?.getMainWorkspace === 'function' ? Blockly.getMainWorkspace() : null);
+    const injectCustomFreeBotXml = React.useCallback(
+        async (symbol: string): Promise<boolean> => {
+            try {
+                const xmlText = buildOver1Under8SplitSniperXml(symbol);
+                const Blockly = (window as any).Blockly;
+                const workspace =
+                    Blockly?.derivWorkspace ||
+                    Blockly?.mainWorkspace ||
+                    (typeof Blockly?.getMainWorkspace === 'function' ? Blockly.getMainWorkspace() : null);
 
-            if (!workspace || !Blockly?.Xml) return false;
+                if (!workspace || !Blockly?.Xml) return false;
 
-            const xmlDom = Blockly.Xml.textToDom(buildOver1Under8SplitSniperXml(symbol));
+                // 1. Prefer Deriv's official load_modal loader so blockly_store doesn't overwrite it
+                const lm = load_modal as any;
+                if (typeof lm?.loadStrategyToWorkspace === 'function') {
+                    await lm.loadStrategyToWorkspace({
+                        id: `free_bot_${Date.now()}`,
+                        name: 'Over 1 Under 8 - 3 Run Split Sniper',
+                        xml: xmlText,
+                        save_type: 'unsaved',
+                        timestamp: Date.now(),
+                    });
+                } else {
+                    const xmlDom = Blockly.Xml.textToDom(xmlText);
+                    if (typeof Blockly.Xml.clearWorkspaceAndLoadFromXml === 'function') {
+                        Blockly.Xml.clearWorkspaceAndLoadFromXml(xmlDom, workspace);
+                    } else {
+                        workspace.clear();
+                        Blockly.Xml.domToWorkspace(xmlDom, workspace);
+                    }
+                }
 
-            if (typeof Blockly.Xml.clearWorkspaceAndLoadFromXml === 'function') {
-                Blockly.Xml.clearWorkspaceAndLoadFromXml(xmlDom, workspace);
-            } else {
-                workspace.clear();
-                Blockly.Xml.domToWorkspace(xmlDom, workspace);
+                // 2. Verify custom blocks actually survived; if workspace still has default blocks, force DOM load
+                const hasCustomBlock = workspace
+                    .getAllBlocks?.(false)
+                    ?.some((b: any) => b?.id === 'trade_def_sniper' || b?.id === 'before_sniper');
+
+                if (!hasCustomBlock) {
+                    const xmlDom = Blockly.Xml.textToDom(xmlText);
+                    workspace.clear();
+                    Blockly.Xml.domToWorkspace(xmlDom, workspace);
+                }
+
+                workspace.cleanUp?.();
+                workspace.render?.();
+                return Boolean(
+                    workspace
+                        .getAllBlocks?.(false)
+                        ?.some((b: any) => b?.id === 'trade_def_sniper' || b?.id === 'before_sniper')
+                );
+            } catch (e) {
+                console.error('[FreeBots] Failed to inject custom Over 1 Under 8 XML:', e);
+                return false;
             }
-
-            workspace.cleanUp?.();
-            workspace.render?.();
-            return workspace.getAllBlocks?.(false)?.length > 0;
-        } catch (e) {
-            console.error('[FreeBots] Failed to inject custom Over 1 Under 8 XML:', e);
-            return false;
-        }
-    }, []);
+        },
+        [load_modal]
+    );
 
     React.useEffect(() => {
         if (!pending_free_bot_load || active_tab !== BOT_BUILDER || is_loading) return;
 
+        let cancelled = false;
         let attempts = 0;
-        const maxAttempts = 20;
+        const maxAttempts = 15;
         let timerId: ReturnType<typeof setTimeout> | null = null;
 
-        const tryInject = () => {
-            const loaded = injectCustomFreeBotXml(pending_free_bot_load.symbol);
+        const tryInject = async () => {
+            if (cancelled) return;
+            const loaded = await injectCustomFreeBotXml(pending_free_bot_load.symbol);
+            if (cancelled) return;
+
             if (loaded) {
-                setActiveFreeBotId(pending_free_bot_load.id);
-                setPendingFreeBotLoad(null);
+                // Re-verify once after 700ms in case Bot Builder finishes a late default-workspace reset
+                setTimeout(async () => {
+                    if (cancelled) return;
+                    const Blockly = (window as any).Blockly;
+                    const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
+                    const survived = ws
+                        ?.getAllBlocks?.(false)
+                        ?.some((b: any) => b?.id === 'trade_def_sniper');
+                    if (!survived) {
+                        await injectCustomFreeBotXml(pending_free_bot_load.symbol);
+                    }
+                    setActiveFreeBotId(pending_free_bot_load.id);
+                    setPendingFreeBotLoad(null);
+                }, 700);
                 return;
             }
+
             attempts += 1;
             if (attempts < maxAttempts) {
-                timerId = setTimeout(tryInject, 250);
+                timerId = setTimeout(tryInject, 300);
             } else {
                 setPendingFreeBotLoad(null);
             }
         };
 
-        timerId = setTimeout(tryInject, 150);
+        // Wait 600ms after is_loading becomes false so Deriv's initial workspace mount finishes first
+        timerId = setTimeout(tryInject, 600);
 
         return () => {
+            cancelled = true;
             if (timerId) clearTimeout(timerId);
         };
     }, [pending_free_bot_load, active_tab, is_loading, injectCustomFreeBotXml]);
@@ -1041,18 +1090,11 @@ const AppWrapper = observer(() => {
             maxConsecutiveLosses: 3,
         });
 
+        setPendingFreeBotLoad({
+            id: bot.id,
+            symbol: targetSymbol,
+        });
         setActiveTab(BOT_BUILDER);
-
-        const loadedImmediately = injectCustomFreeBotXml(targetSymbol);
-        if (loadedImmediately) {
-            setActiveFreeBotId(bot.id);
-            setPendingFreeBotLoad(null);
-        } else {
-            setPendingFreeBotLoad({
-                id: bot.id,
-                symbol: targetSymbol,
-            });
-        }
     };
 
     return (
