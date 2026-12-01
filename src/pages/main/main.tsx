@@ -20,6 +20,7 @@ import { isDbotRTL } from '@/external/bot-skeleton/utils/workspace';
 import { useApiBase } from '@/hooks/useApiBase';
 import { useStore } from '@/hooks/useStore';
 import { ScannerBridge } from '../../Aiscanner/scannerBridge';
+import { RiskManager } from '../../Aiscanner/riskManager';
 import {
     disableUrlParameterApplication,
     enableUrlParameterApplication,
@@ -47,7 +48,7 @@ import RunPanel from '../../components/run-panel';
 import ChartModal from '../chart/chart-modal';
 import Dashboard from '../dashboard';
 import RunStrategy from '../dashboard/run-strategy';
-import ManualTraderTab from './ManualTraderTab'; // <--- IMPORTED HERE
+import ManualTraderTab from './ManualTraderTab';
 import './main.scss';
 
 const ChartWrapper = lazy(() => import('../chart/chart-wrapper'));
@@ -71,8 +72,156 @@ type TFreeBotStrategy = {
     contractType: string;
     confidence: string;
     barrier?: string;
+    duration?: number;
     xml?: string;
+    comingSoon?: boolean;
 };
+
+const OVER_1_UNDER_8_3_RUN_SPLIT_SNIPER_XML = `<xml xmlns="http://www.w3.org/1999/xhtml" is_dbot="true" collection="false">
+  <variables>
+    <variable type="" id="var_stake">stake</variable>
+    <variable type="" id="var_maxStake">maxStake</variable>
+    <variable type="" id="var_takeProfit">takeProfit</variable>
+    <variable type="" id="var_stopLoss">stopLoss</variable>
+    <variable type="" id="var_recoveryRunsTarget">recoveryRunsTarget</variable>
+    <variable type="" id="var_cooldownTicks">cooldownTicks</variable>
+    <variable type="" id="var_maxConsecutiveLosses">maxConsecutiveLosses</variable>
+    <variable type="" id="var_currentStake">currentStake</variable>
+  </variables>
+  <block type="trade_definition" id="trade_def_sniper_1" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_sniper_1">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_10</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_sniper_1">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">overunder</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contracttype_sniper_1">
+                <field name="TYPE_LIST">DIGITOVER</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_sniper_1">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_sniper_1">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_err_sniper_1">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="init_stake_sniper_1">
+        <field name="VAR" id="var_stake">stake</field>
+        <value name="VALUE">
+          <shadow type="math_number" id="num_stake_035">
+            <field name="NUM">0.35</field>
+          </shadow>
+        </value>
+        <next>
+          <block type="variables_set" id="init_maxStake_sniper_1">
+            <field name="VAR" id="var_maxStake">maxStake</field>
+            <value name="VALUE">
+              <shadow type="math_number" id="num_maxStake_200">
+                <field name="NUM">2.00</field>
+              </shadow>
+            </value>
+            <next>
+              <block type="variables_set" id="init_takeProfit_sniper_1">
+                <field name="VAR" id="var_takeProfit">takeProfit</field>
+                <value name="VALUE">
+                  <shadow type="math_number" id="num_tp_300">
+                    <field name="NUM">3.00</field>
+                  </shadow>
+                </value>
+                <next>
+                  <block type="variables_set" id="init_stopLoss_sniper_1">
+                    <field name="VAR" id="var_stopLoss">stopLoss</field>
+                    <value name="VALUE">
+                      <shadow type="math_number" id="num_sl_350">
+                        <field name="NUM">3.50</field>
+                      </shadow>
+                    </value>
+                    <next>
+                      <block type="variables_set" id="init_recoveryRunsTarget_sniper_1">
+                        <field name="VAR" id="var_recoveryRunsTarget">recoveryRunsTarget</field>
+                        <value name="VALUE">
+                          <shadow type="math_number" id="num_rec_runs_3">
+                            <field name="NUM">3</field>
+                          </shadow>
+                        </value>
+                        <next>
+                          <block type="variables_set" id="init_cooldownTicks_sniper_1">
+                            <field name="VAR" id="var_cooldownTicks">cooldownTicks</field>
+                            <value name="VALUE">
+                              <shadow type="math_number" id="num_cd_ticks_3">
+                                <field name="NUM">3</field>
+                              </shadow>
+                            </value>
+                            <next>
+                              <block type="variables_set" id="init_maxConsecLosses_sniper_1">
+                                <field name="VAR" id="var_maxConsecutiveLosses">maxConsecutiveLosses</field>
+                                <value name="VALUE">
+                                  <shadow type="math_number" id="num_max_losses_3">
+                                    <field name="NUM">3</field>
+                                  </shadow>
+                                </value>
+                                <next>
+                                  <block type="variables_set" id="init_currentStake_sniper_1">
+                                    <field name="VAR" id="var_currentStake">currentStake</field>
+                                    <value name="VALUE">
+                                      <block type="variables_get" id="get_stake_init_1">
+                                        <field name="VAR" id="var_stake">stake</field>
+                                      </block>
+                                    </value>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="BEFORE_PURCHASE">
+      <block type="purchase" id="purchase_sniper_1">
+        <field name="PURCHASE_LIST">DIGITOVER</field>
+      </block>
+    </statement>
+    <statement name="AFTER_PURCHASE">
+      <block type="variables_set" id="sync_currentStake_after_1">
+        <field name="VAR" id="var_currentStake">currentStake</field>
+        <value name="VALUE">
+          <block type="variables_get" id="get_stake_after_1">
+            <field name="VAR" id="var_stake">stake</field>
+          </block>
+        </value>
+        <next>
+          <block type="trade_again" id="trade_again_sniper_1"></block>
+        </next>
+      </block>
+    </statement>
+  </block>
+</xml>`;
 
 const MASTER_MANUAL_TOKEN = process.env.PUBLIC_MASTER_MANUAL_TOKEN || '';
 
@@ -90,7 +239,6 @@ const extractDerivErrorMessage = (err: any, fallback: string): string => {
     }
 };
 
-// Helper to send raw JSON requests over the active, authenticated Deriv WebSocket connection
 const sendRawDerivRequest = async (
     payload: Record<string, any>,
     requireReal = false,
@@ -167,14 +315,13 @@ const AppWrapper = observer(() => {
     const { clear } = summary_card;
     const { DASHBOARD, BOT_BUILDER } = DBOT_TABS;
     const init_render = React.useRef(true);
-    const hash = ['dashboard', 'bot_builder', 'free_bots', 'manual_trader', 'copy_trading', 'chart', 'tutorial']; // <--- 'manual_trader' added to hash
+    const hash = ['dashboard', 'bot_builder', 'free_bots', 'manual_trader', 'copy_trading', 'chart', 'tutorial'];
     const { isDesktop } = useDevice();
     const location = useLocation();
     const navigate = useNavigate();
     const [left_tab_shadow, setLeftTabShadow] = useState<boolean>(false);
     const [right_tab_shadow, setRightTabShadow] = useState<boolean>(false);
 
-    // Free bots UI & workspace loader state (volatility-agnostic)
     const [is_card_visible, setIsCardVisible] = useState<boolean>(true);
     const [selected_free_bot_market, setSelectedFreeBotMarket] = useState<string>('R_10');
     const [active_free_bot_id, setActiveFreeBotId] = useState<string | null>(null);
@@ -186,21 +333,27 @@ const AppWrapper = observer(() => {
     const [working_strategies] = useState<TFreeBotStrategy[]>([
         {
             id: 'strat_1',
-            strategyName: 'EMA Crossover Breakpoint',
-            contractType: 'PUT',
-            confidence: '84%',
+            strategyName: 'Over 1 Under 8 - 3 Run Split Sniper',
+            contractType: 'DIGITOVER',
+            barrier: '1',
+            duration: 3,
+            confidence: '88%',
+            xml: OVER_1_UNDER_8_3_RUN_SPLIT_SNIPER_XML,
+            comingSoon: false,
         },
         {
             id: 'strat_2',
             strategyName: 'Bollinger Band Squeeze',
             contractType: 'CALL',
             confidence: '79%',
+            comingSoon: true,
         },
         {
             id: 'strat_3',
             strategyName: 'Only Ups / Only Downs Momentum',
             contractType: 'CALL',
             confidence: '91%',
+            comingSoon: true,
         },
         {
             id: 'strat_4',
@@ -208,12 +361,14 @@ const AppWrapper = observer(() => {
             contractType: 'DIGITOVER',
             barrier: '2',
             confidence: '88%',
+            comingSoon: true,
         },
         {
             id: 'strat_5',
             strategyName: 'Even Botter Strategy',
             contractType: 'EVEN',
             confidence: '82%',
+            comingSoon: true,
         },
         {
             id: 'strat_6',
@@ -221,16 +376,17 @@ const AppWrapper = observer(() => {
             contractType: 'DIGITOVER',
             barrier: '1',
             confidence: '85%',
+            comingSoon: true,
         },
         {
             id: 'strat_7',
             strategyName: 'Rise and Fall Copier',
             contractType: 'CALL',
             confidence: '90%',
+            comingSoon: true,
         },
     ]);
 
-    // Copy Trading Hub State & Live Deriv API Wiring
     const [copy_sub_tab, setCopySubTab] = useState<'discover' | 'portfolio' | 'history'>('discover');
     const [copy_status_msg, setCopyStatusMsg] = useState<string>('');
     const [is_copy_success, setIsCopySuccess] = useState<boolean>(false);
@@ -341,7 +497,6 @@ const AppWrapper = observer(() => {
         setActivePortfolios(prev => prev.filter(p => p.id !== portfolioId));
     };
 
-    // TEMPORARY: Authorize Account management token on an isolated WebSocket and enable allow_copiers
     const handleEnableCopiers = async () => {
         const cleanToken = temp_admin_token.trim();
         if (!cleanToken) {
@@ -445,7 +600,6 @@ const AppWrapper = observer(() => {
         setCopyStatusMsg(lastError);
     };
 
-    // Trade type modal state
     const [tradeTypeModalState, setTradeTypeModalState] = useState(getModalState());
 
     const getTradeTypeModalProps = () => {
@@ -599,6 +753,15 @@ const AppWrapper = observer(() => {
                 pending_free_bot_load.symbol
             );
             if (loaded) {
+                RiskManager.configure(3.5, 3.0, {
+                    stake: 0.35,
+                    maxStake: 2.0,
+                    takeProfit: 3.0,
+                    stopLoss: 3.5,
+                    recoveryRunsTarget: 3,
+                    cooldownTicks: 3,
+                    maxConsecutiveLosses: 3,
+                });
                 setActiveFreeBotId(pending_free_bot_load.id);
                 setPendingFreeBotLoad(null);
                 return;
@@ -681,7 +844,6 @@ const AppWrapper = observer(() => {
             const container = document.querySelector('.dc-tabs__list') as HTMLElement | null;
             if (!container) return;
 
-            // Keep Dashboard (index 0) in its starting position and override any internal Tabs auto-centering
             if (tab_index === 0) {
                 container.scrollLeft = 0;
                 container.scrollTo({
@@ -744,8 +906,19 @@ const AppWrapper = observer(() => {
     };
 
     const handleRunFreeBot = (bot: TFreeBotStrategy) => {
+        if (bot.comingSoon) return;
+
         if (bot.xml) {
             const loadedImmediately = ScannerBridge.loadXmlToWorkspace(bot.xml, selected_free_bot_market);
+            RiskManager.configure(3.5, 3.0, {
+                stake: 0.35,
+                maxStake: 2.0,
+                takeProfit: 3.0,
+                stopLoss: 3.5,
+                recoveryRunsTarget: 3,
+                cooldownTicks: 3,
+                maxConsecutiveLosses: 3,
+            });
             if (loadedImmediately) {
                 setActiveFreeBotId(bot.id);
                 setActiveTab(BOT_BUILDER);
@@ -853,17 +1026,22 @@ const AppWrapper = observer(() => {
                                     {is_card_visible ? (
                                         <div className='free-bots-grid'>
                                             {working_strategies.map((bot, index) => {
-                                                const isSelected = active_free_bot_id === bot.id;
+                                                const isComingSoon = Boolean(bot.comingSoon);
+                                                const isSelected = !isComingSoon && active_free_bot_id === bot.id;
+
                                                 return (
                                                     <div
                                                         className={classNames('free-bots-card', {
                                                             'free-bots-card--active': isSelected,
+                                                            'free-bots-card--coming-soon': isComingSoon,
                                                         })}
                                                         key={bot.id}
                                                     >
                                                         <div className='free-bots-header'>
                                                             <span className='strategy-tag'>STRATEGY #{index + 1}</span>
-                                                            <span className='confidence-badge'>CONFIDENCE {bot.confidence}</span>
+                                                            <span className='confidence-badge'>
+                                                                {isComingSoon ? 'COMING SOON' : `CONFIDENCE ${bot.confidence}`}
+                                                            </span>
                                                         </div>
 
                                                         <div className='free-bots-body'>
@@ -876,17 +1054,29 @@ const AppWrapper = observer(() => {
                                                                         <span>Barrier {bot.barrier}</span>
                                                                     </>
                                                                 )}
+                                                                {bot.duration && (
+                                                                    <>
+                                                                        <span className='dot-separator'>•</span>
+                                                                        <span>{bot.duration} Ticks</span>
+                                                                    </>
+                                                                )}
                                                             </div>
                                                         </div>
 
                                                         <button
                                                             type='button'
+                                                            disabled={isComingSoon}
                                                             onClick={() => handleRunFreeBot(bot)}
                                                             className={classNames('free-bots-btn', {
                                                                 'free-bots-btn--active': isSelected,
+                                                                'free-bots-btn--disabled': isComingSoon,
                                                             })}
                                                         >
-                                                            {isSelected ? 'Loaded in Builder' : 'Run Free Bot'}
+                                                            {isComingSoon
+                                                                ? 'Coming Soon'
+                                                                : isSelected
+                                                                  ? 'Loaded in Builder'
+                                                                  : 'Run Free Bot'}
                                                         </button>
                                                     </div>
                                                 );
@@ -906,7 +1096,6 @@ const AppWrapper = observer(() => {
                                 </div>
                             </div>
 
-                            {/* MANUAL TRADER TAB INTEGRATED CLEANLY */}
                             <div
                                 label={
                                     <>
@@ -923,7 +1112,6 @@ const AppWrapper = observer(() => {
                                 <ManualTraderTab />
                             </div>
 
-                            {/* Copy Trading Tab Complete Production Hub */}
                             <div
                                 label={
                                     <>
@@ -938,7 +1126,6 @@ const AppWrapper = observer(() => {
                                 id='id-copy-trading'
                             >
                                 <div className='free-bots-container' style={{ padding: '24px' }}>
-                                    {/* Header & Sub-Nav Bar */}
                                     <div style={{ marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1.5rem', borderBottom: '1px solid rgba(0, 168, 107, 0.2)', paddingBottom: '1.2rem' }}>
                                         <div>
                                             <h3 style={{ fontSize: '2rem', fontWeight: 800, marginBottom: '0.4rem', color: 'var(--text-prominent)', letterSpacing: '0.5px' }}>
@@ -949,7 +1136,6 @@ const AppWrapper = observer(() => {
                                             </p>
                                         </div>
 
-                                        {/* Professional Sub-Navigation Tabs + Temporary Enable Copiers Control */}
                                         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
                                             <input
                                                 type='password'
@@ -985,19 +1171,19 @@ const AppWrapper = observer(() => {
                                             </button>
 
                                             <div style={{ display: 'flex', gap: '8px', background: 'rgba(0, 168, 107, 0.08)', padding: '6px', borderRadius: '12px', border: '1px solid rgba(0, 168, 107, 0.2)' }}>
-                                                <button 
+                                                <button
                                                     onClick={() => setCopySubTab('discover')}
                                                     style={{ padding: '10px 18px', background: copy_sub_tab === 'discover' ? '#00a86b' : 'transparent', border: 'none', color: copy_sub_tab === 'discover' ? '#fff' : 'var(--text-prominent)', borderRadius: '8px', cursor: 'pointer', fontWeight: 700, fontSize: '0.9rem', transition: 'all 0.2s ease' }}
                                                 >
                                                     Discover Masters
                                                 </button>
-                                                <button 
+                                                <button
                                                     onClick={() => setCopySubTab('portfolio')}
                                                     style={{ padding: '10px 18px', background: copy_sub_tab === 'portfolio' ? '#00a86b' : 'transparent', border: 'none', color: copy_sub_tab === 'portfolio' ? '#fff' : 'var(--text-prominent)', borderRadius: '8px', cursor: 'pointer', fontWeight: 700, fontSize: '0.9rem', transition: 'all 0.2s ease' }}
                                                 >
                                                     Active Portfolios ({active_portfolios.length})
                                                 </button>
-                                                <button 
+                                                <button
                                                     onClick={() => setCopySubTab('history')}
                                                     style={{ padding: '10px 18px', background: copy_sub_tab === 'history' ? '#00a86b' : 'transparent', border: 'none', color: copy_sub_tab === 'history' ? '#fff' : 'var(--text-prominent)', borderRadius: '8px', cursor: 'pointer', fontWeight: 700, fontSize: '0.9rem', transition: 'all 0.2s ease' }}
                                                 >
@@ -1007,37 +1193,35 @@ const AppWrapper = observer(() => {
                                         </div>
                                     </div>
 
-                                    {/* DISCOVER TAB VIEW */}
                                     {copy_sub_tab === 'discover' && (
                                         <>
-                                            {/* Advanced Risk Management & Capital Allocation Panel */}
                                             <div style={{ background: 'var(--general-section-1)', border: '1.5px solid rgba(0, 168, 107, 0.3)', borderRadius: '1.4rem', padding: '20px 24px', marginBottom: '2.4rem', display: 'flex', gap: '24px', flexWrap: 'wrap', alignItems: 'center', boxShadow: '0 4px 16px rgba(0,0,0,0.06)' }}>
                                                 <div style={{ flex: '1.2', minWidth: '220px' }}>
                                                     <label style={{ display: 'block', fontSize: '0.95rem', color: 'var(--text-prominent)', fontWeight: 700, marginBottom: '8px' }}>Global Stake Multiplier: <strong style={{ color: '#00a86b' }}>{multiplier}x</strong></label>
-                                                    <input 
-                                                        type='range' min='0.1' max='5.0' step='0.1' value={multiplier} 
+                                                    <input
+                                                        type='range' min='0.1' max='5.0' step='0.1' value={multiplier}
                                                         onChange={(e) => setMultiplier(Number(e.target.value))}
-                                                        style={{ cursor: 'pointer' }} 
+                                                        style={{ cursor: 'pointer' }}
                                                     />
                                                 </div>
                                                 <div style={{ flex: '1', minWidth: '180px' }}>
                                                     <label style={{ display: 'block', fontSize: '0.9rem', color: 'var(--text-prominent)', fontWeight: 700, marginBottom: '6px' }}>Max Stake Cap ($)</label>
-                                                    <input 
+                                                    <input
                                                         type='number' value={maxStake} onChange={(e) => setMaxStake(e.target.value)}
                                                         style={{ width: '100%', padding: '10px 14px', background: 'var(--general-main-1)', border: '1.5px solid rgba(0, 168, 107, 0.35)', color: 'var(--text-prominent)', borderRadius: '8px', fontSize: '1rem', fontWeight: 600 }}
                                                     />
                                                 </div>
                                                 <div style={{ flex: '1', minWidth: '180px' }}>
                                                     <label style={{ display: 'block', fontSize: '0.9rem', color: 'var(--text-prominent)', fontWeight: 700, marginBottom: '6px' }}>Daily Stop-Loss ($)</label>
-                                                    <input 
+                                                    <input
                                                         type='number' value={stopLoss} onChange={(e) => setStopLoss(e.target.value)}
                                                         style={{ width: '100%', padding: '10px 14px', background: 'var(--general-main-1)', border: '1.5px solid rgba(0, 168, 107, 0.35)', color: 'var(--text-prominent)', borderRadius: '8px', fontSize: '1rem', fontWeight: 600 }}
                                                     />
                                                 </div>
                                                 <div style={{ flex: '1', minWidth: '160px' }}>
                                                     <label style={{ display: 'block', fontSize: '0.9rem', color: 'var(--text-prominent)', fontWeight: 700, marginBottom: '6px' }}>Risk Filter</label>
-                                                    <select 
-                                                        value={riskFilter} 
+                                                    <select
+                                                        value={riskFilter}
                                                         onChange={(e) => setRiskFilter(e.target.value as any)}
                                                         style={{ width: '100%', padding: '10px 12px', background: 'var(--general-main-1)', border: '1.5px solid rgba(0, 168, 107, 0.35)', color: 'var(--text-prominent)', borderRadius: '8px', fontSize: '0.95rem', fontWeight: 600, cursor: 'pointer' }}
                                                     >
@@ -1055,25 +1239,24 @@ const AppWrapper = observer(() => {
                                                 </div>
                                             )}
 
-                                            {/* Master Traders Production Cards Grid with Height Updated to 392px */}
                                             <div className='free-bots-grid'>
                                                 {master_traders
                                                     .filter(trader => riskFilter === 'ALL' || trader.risk === riskFilter)
                                                     .map((trader, index) => (
-                                                        <div 
-                                                            className='free-bots-card' 
-                                                            key={trader.id} 
-                                                            style={{ 
-                                                                background: 'var(--general-section-1)', 
-                                                                border: '1.5px solid rgba(0, 168, 107, 0.4)', 
-                                                                borderRadius: '0.75rem', 
-                                                                padding: '1.1rem 1.3rem', 
-                                                                display: 'flex', 
-                                                                flexDirection: 'column', 
-                                                                justifyContent: 'space-between', 
-                                                                gap: '0.6rem', 
+                                                        <div
+                                                            className='free-bots-card'
+                                                            key={trader.id}
+                                                            style={{
+                                                                background: 'var(--general-section-1)',
+                                                                border: '1.5px solid rgba(0, 168, 107, 0.4)',
+                                                                borderRadius: '0.75rem',
+                                                                padding: '1.1rem 1.3rem',
+                                                                display: 'flex',
+                                                                flexDirection: 'column',
+                                                                justifyContent: 'space-between',
+                                                                gap: '0.6rem',
                                                                 boxSizing: 'border-box',
-                                                                maxHeight: '399px', 
+                                                                maxHeight: '399px',
                                                                 overflow: 'hidden'
                                                             }}
                                                         >
@@ -1089,8 +1272,7 @@ const AppWrapper = observer(() => {
                                                                 <p className='strategy-description' style={{ fontSize: '0.8rem', color: 'var(--text-prominent)', opacity: 0.9, fontWeight: 500, margin: 0 }}>
                                                                     Created by <strong style={{ color: '#00a86b' }}>{trader.creator}</strong> • {trader.copiersCount} copiers
                                                                 </p>
-                                                                
-                                                                {/* Increased Stat Boxes */}
+
                                                                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '6px' }}>
                                                                     <div style={{ background: 'rgba(0, 168, 107, 0.08)', border: '1px solid rgba(0, 168, 107, 0.25)', padding: '6px 10px', borderRadius: '6px', textAlign: 'center' }}>
                                                                         <span style={{ display: 'block', fontSize: '0.65rem', color: 'var(--text-general)', fontWeight: 600, textTransform: 'uppercase' }}>Win Rate</span>
@@ -1108,35 +1290,34 @@ const AppWrapper = observer(() => {
                                                                 </div>
                                                             </div>
 
-                                                            <button 
+                                                            <button
                                                                 onClick={() => handleStartCopy(trader)}
                                                                 disabled={is_copying_busy}
                                                                 className='free-bots-btn'
-                                                                style={{ 
-                                                                    marginTop: '0.6rem', 
-                                                                    background: '#00a86b', 
-                                                                    color: '#fff', 
-                                                                    border: 'none', 
-                                                                    fontWeight: 800, 
-                                                                    padding: '0.7rem', 
-                                                                    borderRadius: '0.4rem', 
-                                                                    cursor: is_copying_busy ? 'not-allowed' : 'pointer', 
+                                                                style={{
+                                                                    marginTop: '0.6rem',
+                                                                    background: '#00a86b',
+                                                                    color: '#fff',
+                                                                    border: 'none',
+                                                                    fontWeight: 800,
+                                                                    padding: '0.7rem',
+                                                                    borderRadius: '0.4rem',
+                                                                    cursor: is_copying_busy ? 'not-allowed' : 'pointer',
                                                                     opacity: is_copying_busy ? 0.7 : 1,
-                                                                    fontSize: '0.85rem', 
-                                                                    transition: 'all 0.2s ease', 
-                                                                    width: '100%', 
-                                                                    height: '2.2rem' 
+                                                                    fontSize: '0.85rem',
+                                                                    transition: 'all 0.2s ease',
+                                                                    width: '100%',
+                                                                    height: '2.2rem'
                                                                 }}
                                                             >
                                                                 {is_copying_busy ? 'Connecting...' : 'Copy Strategy Now'}
                                                             </button>
                                                         </div>
-                                                ))}
+                                                    ))}
                                             </div>
                                         </>
                                     )}
 
-                                    {/* ACTIVE PORTFOLIOS TAB VIEW */}
                                     {copy_sub_tab === 'portfolio' && (
                                         <div>
                                             {active_portfolios.length === 0 ? (
@@ -1164,7 +1345,7 @@ const AppWrapper = observer(() => {
                                                                     <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-general)', fontWeight: 700, textTransform: 'uppercase' }}>Live P&L</span>
                                                                     <span style={{ fontSize: '1.15rem', fontWeight: 800, color: '#4caf50' }}>{item.pnl}</span>
                                                                 </div>
-                                                                <button 
+                                                                <button
                                                                     onClick={() => handleStopCopy(item.id)}
                                                                     style={{ padding: '10px 18px', background: 'rgba(244, 67, 54, 0.15)', border: '1px solid rgba(244, 67, 54, 0.4)', color: '#f44336', borderRadius: '8px', cursor: 'pointer', fontSize: '0.9rem', fontWeight: 700, transition: 'all 0.2s ease' }}
                                                                 >
@@ -1178,7 +1359,6 @@ const AppWrapper = observer(() => {
                                         </div>
                                     )}
 
-                                    {/* TRADE AUDIT LOG TAB VIEW */}
                                     {copy_sub_tab === 'history' && (
                                         <div style={{ background: 'var(--general-section-1)', border: '1.5px solid rgba(0, 168, 107, 0.35)', borderRadius: '1.4rem', padding: '24px', boxShadow: '0 4px 16px rgba(0,0,0,0.06)' }}>
                                             <h4 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-prominent)', marginBottom: '16px' }}>Executed Mirror Trades Audit Log</h4>
