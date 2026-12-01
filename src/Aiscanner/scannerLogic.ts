@@ -47,16 +47,12 @@ export class ScannerLogic {
     private readonly DISENGAGE_THRESHOLD = 82;
 
     // ==========================================
-    // COOLDOWN & BURST RUN CAP STATE
+    // COOLDOWN STATE
     // ==========================================
     private consecutiveLosses: number = 0;
     private readonly MAX_CONSECUTIVE_LOSSES = 2;
     private cooldownTicksRemaining: number = 0;
     private readonly COOLDOWN_DURATION_TICKS = 15;
-
-    private activeRunCount: number = 0;
-    private readonly MAX_BURST_RUNS = 3;
-    private isBurstActive: boolean = false;
 
     constructor() {
         console.log(
@@ -67,13 +63,7 @@ export class ScannerLogic {
     public recordTradeOutcome(isWin: boolean) {
         if (isWin) {
             this.consecutiveLosses = 0;
-            this.activeRunCount++;
-            console.log(`✅ Trade won. Burst progress: ${this.activeRunCount}/${this.MAX_BURST_RUNS}`);
-
-            if (this.activeRunCount >= this.MAX_BURST_RUNS) {
-                console.log(`🎯 Burst limit reached (${this.MAX_BURST_RUNS} runs). Pausing to reassess clean trend.`);
-                this.triggerCooldown('🎯 Burst target reached: Pausing to review market stability.');
-            }
+            console.log('✅ Trade won. Continuing without burst auto-stop.');
         } else {
             this.consecutiveLosses += 1;
             console.warn(`⚠️ Trade lost. Consecutive losses: ${this.consecutiveLosses}/${this.MAX_CONSECUTIVE_LOSSES}`);
@@ -88,8 +78,6 @@ export class ScannerLogic {
     private triggerCooldown(message: string) {
         this.cooldownTicksRemaining = this.COOLDOWN_DURATION_TICKS;
         this.activeSignalStrategyId = null;
-        this.activeRunCount = 0;
-        this.isBurstActive = false;
 
         if (typeof document !== 'undefined') {
             const stopBtn = Array.from(document.querySelectorAll('button')).find(
@@ -175,9 +163,6 @@ export class ScannerLogic {
 
         if (this.cooldownTicksRemaining > 0) {
             this.cooldownTicksRemaining--;
-            if (this.cooldownTicksRemaining === 0) {
-                this.isBurstActive = true;
-            }
             return this.getSortedStrategies();
         }
 
