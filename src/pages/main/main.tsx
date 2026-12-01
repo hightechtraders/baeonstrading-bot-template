@@ -71,8 +71,8 @@ type TFreeBotStrategy = {
     strategyName: string;
     contractType: string;
     confidence: string;
-    barrier?: string;
-    duration?: number;
+    barrierLabel?: string;
+    durationLabel?: string;
     xml?: string;
     comingSoon?: boolean;
 };
@@ -335,8 +335,8 @@ const AppWrapper = observer(() => {
             id: 'strat_1',
             strategyName: 'Over 1 Under 8 - 3 Run Split Sniper',
             contractType: 'DIGITOVER',
-            barrier: '1',
-            duration: 3,
+            barrierLabel: 'Over 1 Under 8',
+            durationLabel: '1 tick',
             confidence: '88%',
             xml: OVER_1_UNDER_8_3_RUN_SPLIT_SNIPER_XML,
             comingSoon: false,
@@ -359,7 +359,7 @@ const AppWrapper = observer(() => {
             id: 'strat_4',
             strategyName: 'Over 2, Recovery Under 7',
             contractType: 'DIGITOVER',
-            barrier: '2',
+            barrierLabel: 'Over 2 Under 7',
             confidence: '88%',
             comingSoon: true,
         },
@@ -374,7 +374,7 @@ const AppWrapper = observer(() => {
             id: 'strat_6',
             strategyName: 'Over 1, Recovery Under 7',
             contractType: 'DIGITOVER',
-            barrier: '1',
+            barrierLabel: 'Over 1 Under 7',
             confidence: '85%',
             comingSoon: true,
         },
@@ -621,7 +621,8 @@ const AppWrapper = observer(() => {
     const GetHashedValue = (tab: number) => {
         tab_value = location.hash?.split('#')[1];
         if (!tab_value) return tab;
-        return Number(hash.indexOf(String(tab_value)));
+        const idx = hash.indexOf(String(tab_value));
+        return idx >= 0 ? idx : tab;
     };
     const active_hash_tab = GetHashedValue(active_tab);
 
@@ -744,7 +745,7 @@ const AppWrapper = observer(() => {
         if (!pending_free_bot_load || active_tab !== BOT_BUILDER || is_loading) return;
 
         let attempts = 0;
-        const maxAttempts = 15;
+        const maxAttempts = 20;
         let timerId: ReturnType<typeof setTimeout> | null = null;
 
         const tryInject = () => {
@@ -908,8 +909,9 @@ const AppWrapper = observer(() => {
     const handleRunFreeBot = (bot: TFreeBotStrategy) => {
         if (bot.comingSoon) return;
 
+        setActiveTab(BOT_BUILDER);
+
         if (bot.xml) {
-            const loadedImmediately = ScannerBridge.loadXmlToWorkspace(bot.xml, selected_free_bot_market);
             RiskManager.configure(3.5, 3.0, {
                 stake: 0.35,
                 maxStake: 2.0,
@@ -919,22 +921,22 @@ const AppWrapper = observer(() => {
                 cooldownTicks: 3,
                 maxConsecutiveLosses: 3,
             });
+
+            const loadedImmediately = ScannerBridge.loadXmlToWorkspace(bot.xml, selected_free_bot_market);
             if (loadedImmediately) {
                 setActiveFreeBotId(bot.id);
-                setActiveTab(BOT_BUILDER);
+                setPendingFreeBotLoad(null);
             } else {
                 setPendingFreeBotLoad({
                     id: bot.id,
                     xml: bot.xml,
                     symbol: selected_free_bot_market,
                 });
-                setActiveTab(BOT_BUILDER);
             }
             return;
         }
 
         setActiveFreeBotId(prev => (prev === bot.id ? null : bot.id));
-        setActiveTab(BOT_BUILDER);
     };
 
     return (
@@ -1048,16 +1050,16 @@ const AppWrapper = observer(() => {
                                                             <h4 className='strategy-title'>{bot.strategyName}</h4>
                                                             <div className='strategy-details'>
                                                                 <span className='market-name'>{bot.contractType}</span>
-                                                                {bot.barrier && (
+                                                                {bot.barrierLabel && (
                                                                     <>
                                                                         <span className='dot-separator'>•</span>
-                                                                        <span>Barrier {bot.barrier}</span>
+                                                                        <span>{bot.barrierLabel}</span>
                                                                     </>
                                                                 )}
-                                                                {bot.duration && (
+                                                                {bot.durationLabel && (
                                                                     <>
                                                                         <span className='dot-separator'>•</span>
-                                                                        <span>{bot.duration} Ticks</span>
+                                                                        <span>{bot.durationLabel}</span>
                                                                     </>
                                                                 )}
                                                             </div>
@@ -1075,8 +1077,8 @@ const AppWrapper = observer(() => {
                                                             {isComingSoon
                                                                 ? 'Coming Soon'
                                                                 : isSelected
-                                                                  ? 'Loaded in Builder'
-                                                                  : 'Run Free Bot'}
+                                                                  ? 'Loaded in Workspace'
+                                                                  : 'Load Bot to Workspace'}
                                                         </button>
                                                     </div>
                                                 );
