@@ -76,6 +76,257 @@ type TFreeBotStrategy = {
     comingSoon?: boolean;
 };
 
+const buildOver1Under8SplitSniperXml = (symbol: string) => `<xml xmlns="https://developers.google.com/blockly/xml" is_dbot="true" collection="false">
+  <variables>
+    <variable id="var_stake">stake</variable>
+    <variable id="var_maxStake">maxStake</variable>
+    <variable id="var_takeProfit">takeProfit</variable>
+    <variable id="var_stopLoss">stopLoss</variable>
+    <variable id="var_currentStake">currentStake</variable>
+    <variable id="var_lossStreak">lossStreak</variable>
+    <variable id="var_totalProfit">totalProfit</variable>
+    <variable id="var_isRecovery">isRecovery</variable>
+  </variables>
+  <block type="trade_definition" id="trade_def_sniper" deletable="false" x="0" y="60">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_sniper" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">${symbol}</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_sniper" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">overunder</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contracttype_sniper" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_sniper" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_sniper" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_err_sniper" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="init_stake">
+        <field name="VAR" id="var_stake">stake</field>
+        <value name="VALUE"><shadow type="math_number"><field name="NUM">0.35</field></shadow></value>
+        <next>
+          <block type="variables_set" id="init_maxStake">
+            <field name="VAR" id="var_maxStake">maxStake</field>
+            <value name="VALUE"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+            <next>
+              <block type="variables_set" id="init_tp">
+                <field name="VAR" id="var_takeProfit">takeProfit</field>
+                <value name="VALUE"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+                <next>
+                  <block type="variables_set" id="init_sl">
+                    <field name="VAR" id="var_stopLoss">stopLoss</field>
+                    <value name="VALUE"><shadow type="math_number"><field name="NUM">3.5</field></shadow></value>
+                    <next>
+                      <block type="variables_set" id="init_currStake">
+                        <field name="VAR" id="var_currentStake">currentStake</field>
+                        <value name="VALUE"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
+                        <next>
+                          <block type="variables_set" id="init_streak">
+                            <field name="VAR" id="var_lossStreak">lossStreak</field>
+                            <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                            <next>
+                              <block type="variables_set" id="init_profit">
+                                <field name="VAR" id="var_totalProfit">totalProfit</field>
+                                <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                <next>
+                                  <block type="variables_set" id="init_rec">
+                                    <field name="VAR" id="var_isRecovery">isRecovery</field>
+                                    <value name="VALUE"><block type="logic_boolean"><field name="BOOL">FALSE</field></block></value>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="controls_if" id="submarket_split">
+        <mutation else="1"></mutation>
+        <value name="IF0">
+          <block type="variables_get"><field name="VAR" id="var_isRecovery">isRecovery</field></block>
+        </value>
+        <statement name="DO0">
+          <block type="trade_definition_tradeoptions" id="opts_under8">
+            <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
+            <field name="DURATIONTYPE_LIST">t</field>
+            <value name="DURATION"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+            <value name="AMOUNT"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
+            <value name="PREDICTION"><shadow type="math_number_positive"><field name="NUM">8</field></shadow></value>
+          </block>
+        </statement>
+        <statement name="ELSE">
+          <block type="trade_definition_tradeoptions" id="opts_over1">
+            <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
+            <field name="DURATIONTYPE_LIST">t</field>
+            <value name="DURATION"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+            <value name="AMOUNT"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
+            <value name="PREDICTION"><shadow type="math_number_positive"><field name="NUM">1</field></shadow></value>
+          </block>
+        </statement>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="before_sniper" deletable="false" x="0" y="760">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="controls_if" id="buy_split">
+        <mutation else="1"></mutation>
+        <value name="IF0">
+          <block type="variables_get"><field name="VAR" id="var_isRecovery">isRecovery</field></block>
+        </value>
+        <statement name="DO0">
+          <block type="purchase" id="buy_under8"><field name="PURCHASE_LIST">DIGITUNDER</field></block>
+        </statement>
+        <statement name="ELSE">
+          <block type="purchase" id="buy_over1"><field name="PURCHASE_LIST">DIGITOVER</field></block>
+        </statement>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after_sniper" x="760" y="60">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="math_change" id="add_profit">
+        <field name="VAR" id="var_totalProfit">totalProfit</field>
+        <value name="DELTA"><block type="read_details"><field name="DETAIL_INDEX">4</field></block></value>
+        <next>
+          <block type="controls_if" id="win_loss_branch">
+            <mutation else="1"></mutation>
+            <value name="IF0">
+              <block type="contract_check_result"><field name="CHECK_RESULT">win</field></block>
+            </value>
+            <statement name="DO0">
+              <block type="variables_set" id="reset_stake_win">
+                <field name="VAR" id="var_currentStake">currentStake</field>
+                <value name="VALUE"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
+                <next>
+                  <block type="variables_set" id="reset_streak_win">
+                    <field name="VAR" id="var_lossStreak">lossStreak</field>
+                    <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                    <next>
+                      <block type="variables_set" id="reset_rec_win">
+                        <field name="VAR" id="var_isRecovery">isRecovery</field>
+                        <value name="VALUE"><block type="logic_boolean"><field name="BOOL">FALSE</field></block></value>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </statement>
+            <statement name="ELSE">
+              <block type="math_change" id="inc_streak">
+                <field name="VAR" id="var_lossStreak">lossStreak</field>
+                <value name="DELTA"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+                <next>
+                  <block type="variables_set" id="set_rec_true">
+                    <field name="VAR" id="var_isRecovery">isRecovery</field>
+                    <value name="VALUE"><block type="logic_boolean"><field name="BOOL">TRUE</field></block></value>
+                    <next>
+                      <block type="variables_set" id="scale_stake">
+                        <field name="VAR" id="var_currentStake">currentStake</field>
+                        <value name="VALUE">
+                          <block type="math_arithmetic">
+                            <field name="OP">MULTIPLY</field>
+                            <value name="A"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
+                            <value name="B"><shadow type="math_number"><field name="NUM">1.5</field></shadow></value>
+                          </block>
+                        </value>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </statement>
+            <next>
+              <block type="controls_if" id="guard_trade_again">
+                <value name="IF0">
+                  <block type="logic_operation">
+                    <field name="OP">AND</field>
+                    <value name="A">
+                      <block type="logic_operation">
+                        <field name="OP">AND</field>
+                        <value name="A">
+                          <block type="logic_compare">
+                            <field name="OP">LT</field>
+                            <value name="A"><block type="variables_get"><field name="VAR" id="var_totalProfit">totalProfit</field></block></value>
+                            <value name="B"><block type="variables_get"><field name="VAR" id="var_takeProfit">takeProfit</field></block></value>
+                          </block>
+                        </value>
+                        <value name="B">
+                          <block type="logic_compare">
+                            <field name="OP">GT</field>
+                            <value name="A"><block type="variables_get"><field name="VAR" id="var_totalProfit">totalProfit</field></block></value>
+                            <value name="B">
+                              <block type="math_single">
+                                <field name="OP">NEG</field>
+                                <value name="NUM"><block type="variables_get"><field name="VAR" id="var_stopLoss">stopLoss</field></block></value>
+                              </block>
+                            </value>
+                          </block>
+                        </value>
+                      </block>
+                    </value>
+                    <value name="B">
+                      <block type="logic_operation">
+                        <field name="OP">AND</field>
+                        <value name="A">
+                          <block type="logic_compare">
+                            <field name="OP">LT</field>
+                            <value name="A"><block type="variables_get"><field name="VAR" id="var_lossStreak">lossStreak</field></block></value>
+                            <value name="B"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+                          </block>
+                        </value>
+                        <value name="B">
+                          <block type="logic_compare">
+                            <field name="OP">LTE</field>
+                            <value name="A"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
+                            <value name="B"><block type="variables_get"><field name="VAR" id="var_maxStake">maxStake</field></block></value>
+                          </block>
+                        </value>
+                      </block>
+                    </value>
+                  </block>
+                </value>
+                <statement name="DO0">
+                  <block type="trade_again" id="trade_again_sniper"></block>
+                </statement>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+  </block>
+</xml>`;
+
 const MASTER_MANUAL_TOKEN = process.env.PUBLIC_MASTER_MANUAL_TOKEN || '';
 
 const extractDerivErrorMessage = (err: any, fallback: string): string => {
@@ -178,6 +429,11 @@ const AppWrapper = observer(() => {
     const [is_card_visible, setIsCardVisible] = useState<boolean>(true);
     const [selected_free_bot_market, setSelectedFreeBotMarket] = useState<string>('R_10');
     const [active_free_bot_id, setActiveFreeBotId] = useState<string | null>(null);
+    const [pending_free_bot_load, setPendingFreeBotLoad] = useState<{
+        id: string;
+        symbol: string;
+    } | null>(null);
+
     const [working_strategies] = useState<TFreeBotStrategy[]>([
         {
             id: 'strat_1',
@@ -589,11 +845,68 @@ const AppWrapper = observer(() => {
         };
     }, [active_tab, is_loading]);
 
+    const injectCustomFreeBotXml = React.useCallback((symbol: string): boolean => {
+        try {
+            const Blockly = (window as any).Blockly;
+            const workspace =
+                Blockly?.derivWorkspace ||
+                Blockly?.mainWorkspace ||
+                (typeof Blockly?.getMainWorkspace === 'function' ? Blockly.getMainWorkspace() : null);
+
+            if (!workspace || !Blockly?.Xml) return false;
+
+            const xmlDom = Blockly.Xml.textToDom(buildOver1Under8SplitSniperXml(symbol));
+
+            if (typeof Blockly.Xml.clearWorkspaceAndLoadFromXml === 'function') {
+                Blockly.Xml.clearWorkspaceAndLoadFromXml(xmlDom, workspace);
+            } else {
+                workspace.clear();
+                Blockly.Xml.domToWorkspace(xmlDom, workspace);
+            }
+
+            workspace.cleanUp?.();
+            workspace.render?.();
+            return workspace.getAllBlocks?.(false)?.length > 0;
+        } catch (e) {
+            console.error('[FreeBots] Failed to inject custom Over 1 Under 8 XML:', e);
+            return false;
+        }
+    }, []);
+
     React.useEffect(() => {
-        if (active_tab !== BOT_BUILDER) {
+        if (!pending_free_bot_load || active_tab !== BOT_BUILDER || is_loading) return;
+
+        let attempts = 0;
+        const maxAttempts = 20;
+        let timerId: ReturnType<typeof setTimeout> | null = null;
+
+        const tryInject = () => {
+            const loaded = injectCustomFreeBotXml(pending_free_bot_load.symbol);
+            if (loaded) {
+                setActiveFreeBotId(pending_free_bot_load.id);
+                setPendingFreeBotLoad(null);
+                return;
+            }
+            attempts += 1;
+            if (attempts < maxAttempts) {
+                timerId = setTimeout(tryInject, 250);
+            } else {
+                setPendingFreeBotLoad(null);
+            }
+        };
+
+        timerId = setTimeout(tryInject, 150);
+
+        return () => {
+            if (timerId) clearTimeout(timerId);
+        };
+    }, [pending_free_bot_load, active_tab, is_loading, injectCustomFreeBotXml]);
+
+    React.useEffect(() => {
+        if (active_tab !== BOT_BUILDER && !pending_free_bot_load) {
             setActiveFreeBotId(null);
         }
-    }, [active_tab]);
+    }, [active_tab, pending_free_bot_load]);
 
     React.useEffect(() => {
         updateTabShadowsHeight();
@@ -713,127 +1026,10 @@ const AppWrapper = observer(() => {
         }
     };
 
-    const applyFreeBotBlockMutations = React.useCallback(
-        (symbol: string, contractType: string = 'DIGITOVER', predictionDigit: number = 1) => {
-            try {
-                const Blockly = (window as any).Blockly;
-                const workspace =
-                    Blockly?.derivWorkspace ||
-                    Blockly?.mainWorkspace ||
-                    (typeof Blockly?.getMainWorkspace === 'function' ? Blockly.getMainWorkspace() : null);
-
-                if (!workspace || typeof workspace.getAllBlocks !== 'function') return false;
-
-                const blocks = workspace.getAllBlocks(false);
-                if (!Array.isArray(blocks) || blocks.length === 0) return false;
-
-                let updated = false;
-
-                blocks.forEach((block: any) => {
-                    if (!block) return;
-
-                    // 1. Force selected volatility market
-                    const symbolField = block.getField?.('SYMBOL_LIST');
-                    if (symbolField && symbolField.getValue() !== symbol) {
-                        if (Array.isArray(symbolField.menuGenerator_)) {
-                            const exists = symbolField.menuGenerator_.some(
-                                (opt: any) => opt[1] === symbol || opt[0] === symbol
-                            );
-                            if (!exists) {
-                                symbolField.menuGenerator_.push([symbol, symbol]);
-                            }
-                        }
-                        symbolField.setValue(symbol);
-                        updated = true;
-                    }
-
-                    // 2. Force Digits -> Over/Under trade type
-                    if (block.type === 'trade_definition_tradetype') {
-                        const catField = block.getField?.('TRADETYPECAT_LIST');
-                        if (catField && catField.getValue() !== 'digits') {
-                            catField.setValue('digits');
-                            updated = true;
-                        }
-                        const typeField = block.getField?.('TRADETYPE_LIST');
-                        if (typeField && typeField.getValue() !== 'overunder') {
-                            typeField.setValue('overunder');
-                            updated = true;
-                        }
-                    }
-
-                    // 3. Force contract type (e.g., DIGITOVER)
-                    if (block.type === 'trade_definition_contracttype') {
-                        const contractField = block.getField?.('TYPE_LIST');
-                        if (contractField && contractField.getValue() !== contractType) {
-                            contractField.setValue(contractType);
-                            updated = true;
-                        }
-                    }
-
-                    // 4. Force 1-tick duration
-                    if (
-                        block.type === 'trade_definition' ||
-                        block.type === 'trade_definition_duration' ||
-                        block.type?.includes('duration')
-                    ) {
-                        ['DURATION', 'DURATION_VALUE'].forEach(fieldName => {
-                            const field = block.getField?.(fieldName);
-                            if (field && Number(field.getValue()) !== 1) {
-                                field.setValue('1');
-                                updated = true;
-                            }
-                        });
-                        ['DURATION_UNITS_LIST', 'DURATION_UNIT'].forEach(unitName => {
-                            const unitField = block.getField?.(unitName);
-                            if (unitField && unitField.getValue() !== 't') {
-                                unitField.setValue('t');
-                                updated = true;
-                            }
-                        });
-                    }
-
-                    // 5. Force purchase block & prediction digit
-                    if (
-                        block.type === 'purchase' ||
-                        block.type?.includes('purchase') ||
-                        block.type === 'trade_definition_purchase'
-                    ) {
-                        ['PURCHASE_LIST', 'PURCHASE_TYPE', 'CONTRACT_TYPE'].forEach(name => {
-                            const field = block.getField?.(name);
-                            if (field && field.getValue() !== contractType) {
-                                field.setValue(contractType);
-                                updated = true;
-                            }
-                        });
-                    }
-
-                    const predField = block.getField?.('PREDICTION');
-                    if (predField && String(predField.getValue()) !== String(predictionDigit)) {
-                        predField.setValue(String(predictionDigit));
-                        updated = true;
-                    }
-                });
-
-                if (updated && typeof workspace.render === 'function') {
-                    workspace.cleanUp?.();
-                    workspace.render();
-                }
-
-                return true;
-            } catch (e) {
-                console.warn('[FreeBots] Block mutation retry pending:', e);
-                return false;
-            }
-        },
-        []
-    );
-
     const handleRunFreeBot = (bot: TFreeBotStrategy) => {
         if (bot.comingSoon) return;
 
         const targetSymbol = selected_free_bot_market || 'R_10';
-        const contractType = bot.contractType || 'DIGITOVER';
-        const predictionDigit = bot.prediction ?? 1;
 
         RiskManager.configure(3.5, 3.0, {
             stake: 0.35,
@@ -845,67 +1041,18 @@ const AppWrapper = observer(() => {
             maxConsecutiveLosses: 3,
         });
 
-        setActiveFreeBotId(bot.id);
         setActiveTab(BOT_BUILDER);
 
-        const qs = quick_strategy as any;
-        if (qs) {
-            try {
-                if (typeof qs.setValue === 'function') {
-                    qs.setValue('symbol', targetSymbol);
-                    qs.setValue('duration', 1);
-                    qs.setValue('duration_unit', 't');
-                    qs.setValue('amount', 0.35);
-                    qs.setValue('tradetype', 'overunder');
-                    qs.setValue('contract_type', contractType);
-                    qs.setValue('type', contractType.toLowerCase());
-                    qs.setValue('prediction', predictionDigit);
-                    qs.setValue('size', 1.5);
-                    qs.setValue('recovery_step', 3);
-                    qs.setValue('loss', 3.5);
-                    qs.setValue('stop_loss', 3.5);
-                    qs.setValue('profit', 3.0);
-                    qs.setValue('take_profit', 3.0);
-                }
-
-                const formData = {
-                    symbol: targetSymbol,
-                    durationtype: 't',
-                    duration: 1,
-                    stake: 0.35,
-                    amount: 0.35,
-                    tradetype: 'overunder',
-                    contract_type: contractType,
-                    type: contractType.toLowerCase(),
-                    prediction: predictionDigit,
-                    size: 1.5,
-                    recovery_step: 3,
-                    loss: 3.5,
-                    stop_loss: 3.5,
-                    profit: 3.0,
-                    take_profit: 3.0,
-                };
-
-                const submitAction = qs.onSubmit || qs.createStrategy;
-                if (typeof submitAction === 'function') {
-                    Promise.resolve(submitAction.call(qs, formData))
-                        .then(() => {
-                            applyFreeBotBlockMutations(targetSymbol, contractType, predictionDigit);
-                            setTimeout(() => applyFreeBotBlockMutations(targetSymbol, contractType, predictionDigit), 250);
-                            setTimeout(() => applyFreeBotBlockMutations(targetSymbol, contractType, predictionDigit), 600);
-                        })
-                        .catch(() => {});
-                }
-            } catch (err) {
-                console.warn('[FreeBots] quick_strategy submit fallback:', err);
-            }
+        const loadedImmediately = injectCustomFreeBotXml(targetSymbol);
+        if (loadedImmediately) {
+            setActiveFreeBotId(bot.id);
+            setPendingFreeBotLoad(null);
+        } else {
+            setPendingFreeBotLoad({
+                id: bot.id,
+                symbol: targetSymbol,
+            });
         }
-
-        [150, 350, 700, 1200, 1800].forEach(delay => {
-            setTimeout(() => {
-                applyFreeBotBlockMutations(targetSymbol, contractType, predictionDigit);
-            }, delay);
-        });
     };
 
     return (
