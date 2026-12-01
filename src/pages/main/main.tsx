@@ -76,7 +76,9 @@ type TFreeBotStrategy = {
     comingSoon?: boolean;
 };
 
-const buildOver1Under8SplitSniperXml = (symbol: string) => `<xml xmlns="https://developers.google.com/blockly/xml" is_dbot="true" collection="false">
+const buildOver1Under8SplitSniperXml = (symbol: string) => {
+    const safeSymbol = symbol && symbol.trim() ? symbol.trim() : 'R_10';
+    return `<xml xmlns="https://developers.google.com/blockly/xml" is_dbot="true" collection="false">
   <variables>
     <variable id="var_stake">stake</variable>
     <variable id="var_maxStake">maxStake</variable>
@@ -92,7 +94,7 @@ const buildOver1Under8SplitSniperXml = (symbol: string) => `<xml xmlns="https://
       <block type="trade_definition_market" id="market_sniper" deletable="false" movable="false">
         <field name="MARKET_LIST">synthetic_index</field>
         <field name="SUBMARKET_LIST">random_index</field>
-        <field name="SYMBOL_LIST">${symbol}</field>
+        <field name="SYMBOL_LIST">${safeSymbol}</field>
         <next>
           <block type="trade_definition_tradetype" id="tradetype_sniper" deletable="false" movable="false">
             <field name="TRADETYPECAT_LIST">digits</field>
@@ -326,6 +328,7 @@ const buildOver1Under8SplitSniperXml = (symbol: string) => `<xml xmlns="https://
     </statement>
   </block>
 </xml>`;
+};
 
 const MASTER_MANUAL_TOKEN = process.env.PUBLIC_MASTER_MANUAL_TOKEN || '';
 
@@ -845,19 +848,38 @@ const AppWrapper = observer(() => {
         };
     }, [active_tab, is_loading]);
 
+    const parseXmlToDom = React.useCallback((xmlString: string, BlocklyInstance: any): Element | null => {
+        if (!xmlString) return null;
+        if (typeof BlocklyInstance?.utils?.xml?.textToDom === 'function') {
+            return BlocklyInstance.utils.xml.textToDom(xmlString);
+        }
+        if (typeof BlocklyInstance?.Xml?.textToDom === 'function') {
+            return BlocklyInstance.Xml.textToDom(xmlString);
+        }
+        if (typeof DOMParser !== 'undefined') {
+            const doc = new DOMParser().parseFromString(xmlString, 'text/xml');
+            return doc?.documentElement || null;
+        }
+        return null;
+    }, []);
+
     const injectCustomFreeBotXml = React.useCallback(
         async (symbol: string): Promise<boolean> => {
             try {
-                const xmlText = buildOver1Under8SplitSniperXml(symbol);
+                const safeSymbol = symbol && symbol.trim() ? symbol.trim() : 'R_10';
+                const xmlText = buildOver1Under8SplitSniperXml(safeSymbol);
                 const Blockly = (window as any).Blockly;
                 const workspace =
                     Blockly?.derivWorkspace ||
                     Blockly?.mainWorkspace ||
                     (typeof Blockly?.getMainWorkspace === 'function' ? Blockly.getMainWorkspace() : null);
 
-                if (!workspace || !Blockly?.Xml) return false;
+                const xmlDom = parseXmlToDom(xmlText, Blockly);
+                if (!xmlDom) {
+                    console.warn('[FreeBots] Unable to parse XML string into DOM.');
+                    return false;
+                }
 
-                // 1. Prefer Deriv's official load_modal loader so blockly_store doesn't overwrite it
                 const lm = load_modal as any;
                 if (typeof lm?.loadStrategyToWorkspace === 'function') {
                     await lm.loadStrategyToWorkspace({
@@ -867,40 +889,34 @@ const AppWrapper = observer(() => {
                         save_type: 'unsaved',
                         timestamp: Date.now(),
                     });
-                } else {
-                    const xmlDom = Blockly.Xml.textToDom(xmlText);
-                    if (typeof Blockly.Xml.clearWorkspaceAndLoadFromXml === 'function') {
-                        Blockly.Xml.clearWorkspaceAndLoadFromXml(xmlDom, workspace);
-                    } else {
-                        workspace.clear();
-                        Blockly.Xml.domToWorkspace(xmlDom, workspace);
+                }
+
+                const activeWs =
+                    Blockly?.derivWorkspace ||
+                    Blockly?.mainWorkspace ||
+                    (typeof Blockly?.getMainWorkspace === 'function' ? Blockly.getMainWorkspace() : workspace);
+
+                if (activeWs && typeof Blockly?.Xml?.domToWorkspace === 'function') {
+                    const currentBlocks = activeWs.getAllBlocks?.(false) || [];
+                    const alreadyLoaded = currentBlocks.some((b: any) => b?.id === 'trade_def_sniper');
+                    if (!alreadyLoaded) {
+                        activeWs.clear?.();
+                        Blockly.Xml.domToWorkspace(xmlDom, activeWs);
                     }
+                    activeWs.cleanUp?.();
+                    activeWs.render?.();
+                    return (activeWs.getAllBlocks?.(false) || []).some(
+                        (b: any) => b?.id === 'trade_def_sniper'
+                    );
                 }
 
-                // 2. Verify custom blocks actually survived; if workspace still has default blocks, force DOM load
-                const hasCustomBlock = workspace
-                    .getAllBlocks?.(false)
-                    ?.some((b: any) => b?.id === 'trade_def_sniper' || b?.id === 'before_sniper');
-
-                if (!hasCustomBlock) {
-                    const xmlDom = Blockly.Xml.textToDom(xmlText);
-                    workspace.clear();
-                    Blockly.Xml.domToWorkspace(xmlDom, workspace);
-                }
-
-                workspace.cleanUp?.();
-                workspace.render?.();
-                return Boolean(
-                    workspace
-                        .getAllBlocks?.(false)
-                        ?.some((b: any) => b?.id === 'trade_def_sniper' || b?.id === 'before_sniper')
-                );
+                return false;
             } catch (e) {
                 console.error('[FreeBots] Failed to inject custom Over 1 Under 8 XML:', e);
                 return false;
             }
         },
-        [load_modal]
+        [load_modal, parseXmlToDom]
     );
 
     React.useEffect(() => {
@@ -917,7 +933,6 @@ const AppWrapper = observer(() => {
             if (cancelled) return;
 
             if (loaded) {
-                // Re-verify once after 700ms in case Bot Builder finishes a late default-workspace reset
                 setTimeout(async () => {
                     if (cancelled) return;
                     const Blockly = (window as any).Blockly;
@@ -942,7 +957,6 @@ const AppWrapper = observer(() => {
             }
         };
 
-        // Wait 600ms after is_loading becomes false so Deriv's initial workspace mount finishes first
         timerId = setTimeout(tryInject, 600);
 
         return () => {
