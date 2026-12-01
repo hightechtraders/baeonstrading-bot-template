@@ -19,7 +19,6 @@ import { CONNECTION_STATUS } from '@/external/bot-skeleton/services/api/observab
 import { isDbotRTL } from '@/external/bot-skeleton/utils/workspace';
 import { useApiBase } from '@/hooks/useApiBase';
 import { useStore } from '@/hooks/useStore';
-import { ScannerBridge } from '../../Aiscanner/scannerBridge';
 import { RiskManager } from '../../Aiscanner/riskManager';
 import {
     disableUrlParameterApplication,
@@ -73,155 +72,9 @@ type TFreeBotStrategy = {
     confidence: string;
     barrierLabel?: string;
     durationLabel?: string;
-    xml?: string;
+    prediction?: number;
     comingSoon?: boolean;
 };
-
-const OVER_1_UNDER_8_3_RUN_SPLIT_SNIPER_XML = `<xml xmlns="http://www.w3.org/1999/xhtml" is_dbot="true" collection="false">
-  <variables>
-    <variable type="" id="var_stake">stake</variable>
-    <variable type="" id="var_maxStake">maxStake</variable>
-    <variable type="" id="var_takeProfit">takeProfit</variable>
-    <variable type="" id="var_stopLoss">stopLoss</variable>
-    <variable type="" id="var_recoveryRunsTarget">recoveryRunsTarget</variable>
-    <variable type="" id="var_cooldownTicks">cooldownTicks</variable>
-    <variable type="" id="var_maxConsecutiveLosses">maxConsecutiveLosses</variable>
-    <variable type="" id="var_currentStake">currentStake</variable>
-  </variables>
-  <block type="trade_definition" id="trade_def_sniper_1" x="0" y="0">
-    <statement name="TRADE_OPTIONS">
-      <block type="trade_definition_market" id="market_sniper_1">
-        <field name="MARKET_LIST">synthetic_index</field>
-        <field name="SUBMARKET_LIST">random_index</field>
-        <field name="SYMBOL_LIST">R_10</field>
-        <next>
-          <block type="trade_definition_tradetype" id="tradetype_sniper_1">
-            <field name="TRADETYPECAT_LIST">digits</field>
-            <field name="TRADETYPE_LIST">overunder</field>
-            <next>
-              <block type="trade_definition_contracttype" id="contracttype_sniper_1">
-                <field name="TYPE_LIST">DIGITOVER</field>
-                <next>
-                  <block type="trade_definition_candleinterval" id="candle_sniper_1">
-                    <field name="CANDLEINTERVAL_LIST">60</field>
-                    <next>
-                      <block type="trade_definition_restartbuysell" id="restart_sniper_1">
-                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
-                        <next>
-                          <block type="trade_definition_restartonerror" id="restart_err_sniper_1">
-                            <field name="RESTARTONERROR">TRUE</field>
-                          </block>
-                        </next>
-                      </block>
-                    </next>
-                  </block>
-                </next>
-              </block>
-            </next>
-          </block>
-        </next>
-      </block>
-    </statement>
-    <statement name="INITIALIZATION">
-      <block type="variables_set" id="init_stake_sniper_1">
-        <field name="VAR" id="var_stake">stake</field>
-        <value name="VALUE">
-          <shadow type="math_number" id="num_stake_035">
-            <field name="NUM">0.35</field>
-          </shadow>
-        </value>
-        <next>
-          <block type="variables_set" id="init_maxStake_sniper_1">
-            <field name="VAR" id="var_maxStake">maxStake</field>
-            <value name="VALUE">
-              <shadow type="math_number" id="num_maxStake_200">
-                <field name="NUM">2.00</field>
-              </shadow>
-            </value>
-            <next>
-              <block type="variables_set" id="init_takeProfit_sniper_1">
-                <field name="VAR" id="var_takeProfit">takeProfit</field>
-                <value name="VALUE">
-                  <shadow type="math_number" id="num_tp_300">
-                    <field name="NUM">3.00</field>
-                  </shadow>
-                </value>
-                <next>
-                  <block type="variables_set" id="init_stopLoss_sniper_1">
-                    <field name="VAR" id="var_stopLoss">stopLoss</field>
-                    <value name="VALUE">
-                      <shadow type="math_number" id="num_sl_350">
-                        <field name="NUM">3.50</field>
-                      </shadow>
-                    </value>
-                    <next>
-                      <block type="variables_set" id="init_recoveryRunsTarget_sniper_1">
-                        <field name="VAR" id="var_recoveryRunsTarget">recoveryRunsTarget</field>
-                        <value name="VALUE">
-                          <shadow type="math_number" id="num_rec_runs_3">
-                            <field name="NUM">3</field>
-                          </shadow>
-                        </value>
-                        <next>
-                          <block type="variables_set" id="init_cooldownTicks_sniper_1">
-                            <field name="VAR" id="var_cooldownTicks">cooldownTicks</field>
-                            <value name="VALUE">
-                              <shadow type="math_number" id="num_cd_ticks_3">
-                                <field name="NUM">3</field>
-                              </shadow>
-                            </value>
-                            <next>
-                              <block type="variables_set" id="init_maxConsecLosses_sniper_1">
-                                <field name="VAR" id="var_maxConsecutiveLosses">maxConsecutiveLosses</field>
-                                <value name="VALUE">
-                                  <shadow type="math_number" id="num_max_losses_3">
-                                    <field name="NUM">3</field>
-                                  </shadow>
-                                </value>
-                                <next>
-                                  <block type="variables_set" id="init_currentStake_sniper_1">
-                                    <field name="VAR" id="var_currentStake">currentStake</field>
-                                    <value name="VALUE">
-                                      <block type="variables_get" id="get_stake_init_1">
-                                        <field name="VAR" id="var_stake">stake</field>
-                                      </block>
-                                    </value>
-                                  </block>
-                                </next>
-                              </block>
-                            </next>
-                          </block>
-                        </next>
-                      </block>
-                    </next>
-                  </block>
-                </next>
-              </block>
-            </next>
-          </block>
-        </next>
-      </block>
-    </statement>
-    <statement name="BEFORE_PURCHASE">
-      <block type="purchase" id="purchase_sniper_1">
-        <field name="PURCHASE_LIST">DIGITOVER</field>
-      </block>
-    </statement>
-    <statement name="AFTER_PURCHASE">
-      <block type="variables_set" id="sync_currentStake_after_1">
-        <field name="VAR" id="var_currentStake">currentStake</field>
-        <value name="VALUE">
-          <block type="variables_get" id="get_stake_after_1">
-            <field name="VAR" id="var_stake">stake</field>
-          </block>
-        </value>
-        <next>
-          <block type="trade_again" id="trade_again_sniper_1"></block>
-        </next>
-      </block>
-    </statement>
-  </block>
-</xml>`;
 
 const MASTER_MANUAL_TOKEN = process.env.PUBLIC_MASTER_MANUAL_TOKEN || '';
 
@@ -325,11 +178,6 @@ const AppWrapper = observer(() => {
     const [is_card_visible, setIsCardVisible] = useState<boolean>(true);
     const [selected_free_bot_market, setSelectedFreeBotMarket] = useState<string>('R_10');
     const [active_free_bot_id, setActiveFreeBotId] = useState<string | null>(null);
-    const [pending_free_bot_load, setPendingFreeBotLoad] = useState<{
-        id: string;
-        xml: string;
-        symbol: string;
-    } | null>(null);
     const [working_strategies] = useState<TFreeBotStrategy[]>([
         {
             id: 'strat_1',
@@ -337,8 +185,8 @@ const AppWrapper = observer(() => {
             contractType: 'DIGITOVER',
             barrierLabel: 'Over 1 Under 8',
             durationLabel: '1 tick',
+            prediction: 1,
             confidence: '88%',
-            xml: OVER_1_UNDER_8_3_RUN_SPLIT_SNIPER_XML,
             comingSoon: false,
         },
         {
@@ -742,51 +590,10 @@ const AppWrapper = observer(() => {
     }, [active_tab, is_loading]);
 
     React.useEffect(() => {
-        if (!pending_free_bot_load || active_tab !== BOT_BUILDER || is_loading) return;
-
-        let attempts = 0;
-        const maxAttempts = 20;
-        let timerId: ReturnType<typeof setTimeout> | null = null;
-
-        const tryInject = () => {
-            const loaded = ScannerBridge.loadXmlToWorkspace(
-                pending_free_bot_load.xml,
-                pending_free_bot_load.symbol
-            );
-            if (loaded) {
-                RiskManager.configure(3.5, 3.0, {
-                    stake: 0.35,
-                    maxStake: 2.0,
-                    takeProfit: 3.0,
-                    stopLoss: 3.5,
-                    recoveryRunsTarget: 3,
-                    cooldownTicks: 3,
-                    maxConsecutiveLosses: 3,
-                });
-                setActiveFreeBotId(pending_free_bot_load.id);
-                setPendingFreeBotLoad(null);
-                return;
-            }
-            attempts += 1;
-            if (attempts < maxAttempts) {
-                timerId = setTimeout(tryInject, 250);
-            } else {
-                setPendingFreeBotLoad(null);
-            }
-        };
-
-        timerId = setTimeout(tryInject, 150);
-
-        return () => {
-            if (timerId) clearTimeout(timerId);
-        };
-    }, [pending_free_bot_load, active_tab, is_loading]);
-
-    React.useEffect(() => {
-        if (active_tab !== BOT_BUILDER && !pending_free_bot_load) {
+        if (active_tab !== BOT_BUILDER) {
             setActiveFreeBotId(null);
         }
-    }, [active_tab, pending_free_bot_load]);
+    }, [active_tab]);
 
     React.useEffect(() => {
         updateTabShadowsHeight();
@@ -906,37 +713,199 @@ const AppWrapper = observer(() => {
         }
     };
 
+    const applyFreeBotBlockMutations = React.useCallback(
+        (symbol: string, contractType: string = 'DIGITOVER', predictionDigit: number = 1) => {
+            try {
+                const Blockly = (window as any).Blockly;
+                const workspace =
+                    Blockly?.derivWorkspace ||
+                    Blockly?.mainWorkspace ||
+                    (typeof Blockly?.getMainWorkspace === 'function' ? Blockly.getMainWorkspace() : null);
+
+                if (!workspace || typeof workspace.getAllBlocks !== 'function') return false;
+
+                const blocks = workspace.getAllBlocks(false);
+                if (!Array.isArray(blocks) || blocks.length === 0) return false;
+
+                let updated = false;
+
+                blocks.forEach((block: any) => {
+                    if (!block) return;
+
+                    // 1. Force selected volatility market
+                    const symbolField = block.getField?.('SYMBOL_LIST');
+                    if (symbolField && symbolField.getValue() !== symbol) {
+                        if (Array.isArray(symbolField.menuGenerator_)) {
+                            const exists = symbolField.menuGenerator_.some(
+                                (opt: any) => opt[1] === symbol || opt[0] === symbol
+                            );
+                            if (!exists) {
+                                symbolField.menuGenerator_.push([symbol, symbol]);
+                            }
+                        }
+                        symbolField.setValue(symbol);
+                        updated = true;
+                    }
+
+                    // 2. Force Digits -> Over/Under trade type
+                    if (block.type === 'trade_definition_tradetype') {
+                        const catField = block.getField?.('TRADETYPECAT_LIST');
+                        if (catField && catField.getValue() !== 'digits') {
+                            catField.setValue('digits');
+                            updated = true;
+                        }
+                        const typeField = block.getField?.('TRADETYPE_LIST');
+                        if (typeField && typeField.getValue() !== 'overunder') {
+                            typeField.setValue('overunder');
+                            updated = true;
+                        }
+                    }
+
+                    // 3. Force contract type (e.g., DIGITOVER)
+                    if (block.type === 'trade_definition_contracttype') {
+                        const contractField = block.getField?.('TYPE_LIST');
+                        if (contractField && contractField.getValue() !== contractType) {
+                            contractField.setValue(contractType);
+                            updated = true;
+                        }
+                    }
+
+                    // 4. Force 1-tick duration
+                    if (
+                        block.type === 'trade_definition' ||
+                        block.type === 'trade_definition_duration' ||
+                        block.type?.includes('duration')
+                    ) {
+                        ['DURATION', 'DURATION_VALUE'].forEach(fieldName => {
+                            const field = block.getField?.(fieldName);
+                            if (field && Number(field.getValue()) !== 1) {
+                                field.setValue('1');
+                                updated = true;
+                            }
+                        });
+                        ['DURATION_UNITS_LIST', 'DURATION_UNIT'].forEach(unitName => {
+                            const unitField = block.getField?.(unitName);
+                            if (unitField && unitField.getValue() !== 't') {
+                                unitField.setValue('t');
+                                updated = true;
+                            }
+                        });
+                    }
+
+                    // 5. Force purchase block & prediction digit
+                    if (
+                        block.type === 'purchase' ||
+                        block.type?.includes('purchase') ||
+                        block.type === 'trade_definition_purchase'
+                    ) {
+                        ['PURCHASE_LIST', 'PURCHASE_TYPE', 'CONTRACT_TYPE'].forEach(name => {
+                            const field = block.getField?.(name);
+                            if (field && field.getValue() !== contractType) {
+                                field.setValue(contractType);
+                                updated = true;
+                            }
+                        });
+                    }
+
+                    const predField = block.getField?.('PREDICTION');
+                    if (predField && String(predField.getValue()) !== String(predictionDigit)) {
+                        predField.setValue(String(predictionDigit));
+                        updated = true;
+                    }
+                });
+
+                if (updated && typeof workspace.render === 'function') {
+                    workspace.cleanUp?.();
+                    workspace.render();
+                }
+
+                return true;
+            } catch (e) {
+                console.warn('[FreeBots] Block mutation retry pending:', e);
+                return false;
+            }
+        },
+        []
+    );
+
     const handleRunFreeBot = (bot: TFreeBotStrategy) => {
         if (bot.comingSoon) return;
 
+        const targetSymbol = selected_free_bot_market || 'R_10';
+        const contractType = bot.contractType || 'DIGITOVER';
+        const predictionDigit = bot.prediction ?? 1;
+
+        RiskManager.configure(3.5, 3.0, {
+            stake: 0.35,
+            maxStake: 2.0,
+            takeProfit: 3.0,
+            stopLoss: 3.5,
+            recoveryRunsTarget: 3,
+            cooldownTicks: 3,
+            maxConsecutiveLosses: 3,
+        });
+
+        setActiveFreeBotId(bot.id);
         setActiveTab(BOT_BUILDER);
 
-        if (bot.xml) {
-            RiskManager.configure(3.5, 3.0, {
-                stake: 0.35,
-                maxStake: 2.0,
-                takeProfit: 3.0,
-                stopLoss: 3.5,
-                recoveryRunsTarget: 3,
-                cooldownTicks: 3,
-                maxConsecutiveLosses: 3,
-            });
+        const qs = quick_strategy as any;
+        if (qs) {
+            try {
+                if (typeof qs.setValue === 'function') {
+                    qs.setValue('symbol', targetSymbol);
+                    qs.setValue('duration', 1);
+                    qs.setValue('duration_unit', 't');
+                    qs.setValue('amount', 0.35);
+                    qs.setValue('tradetype', 'overunder');
+                    qs.setValue('contract_type', contractType);
+                    qs.setValue('type', contractType.toLowerCase());
+                    qs.setValue('prediction', predictionDigit);
+                    qs.setValue('size', 1.5);
+                    qs.setValue('recovery_step', 3);
+                    qs.setValue('loss', 3.5);
+                    qs.setValue('stop_loss', 3.5);
+                    qs.setValue('profit', 3.0);
+                    qs.setValue('take_profit', 3.0);
+                }
 
-            const loadedImmediately = ScannerBridge.loadXmlToWorkspace(bot.xml, selected_free_bot_market);
-            if (loadedImmediately) {
-                setActiveFreeBotId(bot.id);
-                setPendingFreeBotLoad(null);
-            } else {
-                setPendingFreeBotLoad({
-                    id: bot.id,
-                    xml: bot.xml,
-                    symbol: selected_free_bot_market,
-                });
+                const formData = {
+                    symbol: targetSymbol,
+                    durationtype: 't',
+                    duration: 1,
+                    stake: 0.35,
+                    amount: 0.35,
+                    tradetype: 'overunder',
+                    contract_type: contractType,
+                    type: contractType.toLowerCase(),
+                    prediction: predictionDigit,
+                    size: 1.5,
+                    recovery_step: 3,
+                    loss: 3.5,
+                    stop_loss: 3.5,
+                    profit: 3.0,
+                    take_profit: 3.0,
+                };
+
+                const submitAction = qs.onSubmit || qs.createStrategy;
+                if (typeof submitAction === 'function') {
+                    Promise.resolve(submitAction.call(qs, formData))
+                        .then(() => {
+                            applyFreeBotBlockMutations(targetSymbol, contractType, predictionDigit);
+                            setTimeout(() => applyFreeBotBlockMutations(targetSymbol, contractType, predictionDigit), 250);
+                            setTimeout(() => applyFreeBotBlockMutations(targetSymbol, contractType, predictionDigit), 600);
+                        })
+                        .catch(() => {});
+                }
+            } catch (err) {
+                console.warn('[FreeBots] quick_strategy submit fallback:', err);
             }
-            return;
         }
 
-        setActiveFreeBotId(prev => (prev === bot.id ? null : bot.id));
+        [150, 350, 700, 1200, 1800].forEach(delay => {
+            setTimeout(() => {
+                applyFreeBotBlockMutations(targetSymbol, contractType, predictionDigit);
+            }, delay);
+        });
     };
 
     return (
