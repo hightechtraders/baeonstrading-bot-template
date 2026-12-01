@@ -78,6 +78,7 @@ type TFreeBotStrategy = {
 
 const buildOver1Under8SplitSniperXml = (symbol: string) => {
     const safeSymbol = symbol && symbol.trim() ? symbol.trim() : 'R_10';
+    const cooldownSeconds = safeSymbol.startsWith('1HZ') ? 3 : 6;
     return `<xml xmlns="https://developers.google.com/blockly/xml" is_dbot="true" collection="false">
   <variables>
     <variable id="var_stake">stake</variable>
@@ -87,7 +88,8 @@ const buildOver1Under8SplitSniperXml = (symbol: string) => {
     <variable id="var_currentStake">currentStake</variable>
     <variable id="var_lossStreak">lossStreak</variable>
     <variable id="var_totalProfit">totalProfit</variable>
-    <variable id="var_isRecovery">isRecovery</variable>
+    <variable id="var_negativeDeficit">negativeDeficit</variable>
+    <variable id="var_recoveryRunsLeft">recoveryRunsLeft</variable>
   </variables>
   <block type="trade_definition" id="trade_def_sniper" deletable="false" x="0" y="60">
     <statement name="TRADE_OPTIONS">
@@ -152,9 +154,15 @@ const buildOver1Under8SplitSniperXml = (symbol: string) => {
                                 <field name="VAR" id="var_totalProfit">totalProfit</field>
                                 <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
                                 <next>
-                                  <block type="variables_set" id="init_rec">
-                                    <field name="VAR" id="var_isRecovery">isRecovery</field>
-                                    <value name="VALUE"><block type="logic_boolean"><field name="BOOL">FALSE</field></block></value>
+                                  <block type="variables_set" id="init_deficit">
+                                    <field name="VAR" id="var_negativeDeficit">negativeDeficit</field>
+                                    <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                    <next>
+                                      <block type="variables_set" id="init_runs_left">
+                                        <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
+                                        <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                      </block>
+                                    </next>
                                   </block>
                                 </next>
                               </block>
@@ -172,45 +180,19 @@ const buildOver1Under8SplitSniperXml = (symbol: string) => {
       </block>
     </statement>
     <statement name="SUBMARKET">
-      <block type="controls_if" id="submarket_split">
-        <mutation else="1"></mutation>
-        <value name="IF0">
-          <block type="variables_get"><field name="VAR" id="var_isRecovery">isRecovery</field></block>
-        </value>
-        <statement name="DO0">
-          <block type="trade_definition_tradeoptions" id="opts_under8">
-            <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
-            <field name="DURATIONTYPE_LIST">t</field>
-            <value name="DURATION"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
-            <value name="AMOUNT"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
-            <value name="PREDICTION"><shadow type="math_number_positive"><field name="NUM">8</field></shadow></value>
-          </block>
-        </statement>
-        <statement name="ELSE">
-          <block type="trade_definition_tradeoptions" id="opts_over1">
-            <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
-            <field name="DURATIONTYPE_LIST">t</field>
-            <value name="DURATION"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
-            <value name="AMOUNT"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
-            <value name="PREDICTION"><shadow type="math_number_positive"><field name="NUM">1</field></shadow></value>
-          </block>
-        </statement>
+      <block type="trade_definition_tradeoptions" id="opts_single_sniper">
+        <mutation xmlns="http://www.w3.org/1999/xhtml" has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <value name="DURATION"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+        <value name="AMOUNT"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
+        <value name="PREDICTION"><block type="math_number" id="pred_digit_sniper"><field name="NUM">1</field></block></value>
       </block>
     </statement>
   </block>
   <block type="before_purchase" id="before_sniper" deletable="false" x="0" y="760">
     <statement name="BEFOREPURCHASE_STACK">
-      <block type="controls_if" id="buy_split">
-        <mutation else="1"></mutation>
-        <value name="IF0">
-          <block type="variables_get"><field name="VAR" id="var_isRecovery">isRecovery</field></block>
-        </value>
-        <statement name="DO0">
-          <block type="purchase" id="buy_under8"><field name="PURCHASE_LIST">DIGITUNDER</field></block>
-        </statement>
-        <statement name="ELSE">
-          <block type="purchase" id="buy_over1"><field name="PURCHASE_LIST">DIGITOVER</field></block>
-        </statement>
+      <block type="purchase" id="buy_single_sniper">
+        <field name="PURCHASE_LIST">DIGITOVER</field>
       </block>
     </statement>
   </block>
@@ -221,22 +203,56 @@ const buildOver1Under8SplitSniperXml = (symbol: string) => {
         <value name="DELTA"><block type="read_details"><field name="DETAIL_INDEX">4</field></block></value>
         <next>
           <block type="controls_if" id="win_loss_branch">
-            <mutation else="1"></mutation>
+            <mutation xmlns="http://www.w3.org/1999/xhtml" else="1"></mutation>
             <value name="IF0">
               <block type="contract_check_result"><field name="CHECK_RESULT">win</field></block>
             </value>
             <statement name="DO0">
-              <block type="variables_set" id="reset_stake_win">
-                <field name="VAR" id="var_currentStake">currentStake</field>
-                <value name="VALUE"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
+              <block type="variables_set" id="reset_streak_win">
+                <field name="VAR" id="var_lossStreak">lossStreak</field>
+                <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
                 <next>
-                  <block type="variables_set" id="reset_streak_win">
-                    <field name="VAR" id="var_lossStreak">lossStreak</field>
-                    <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                  <block type="math_change" id="sub_deficit_win">
+                    <field name="VAR" id="var_negativeDeficit">negativeDeficit</field>
+                    <value name="DELTA">
+                      <block type="math_single">
+                        <field name="OP">NEG</field>
+                        <value name="NUM"><block type="read_details"><field name="DETAIL_INDEX">4</field></block></value>
+                      </block>
+                    </value>
                     <next>
-                      <block type="variables_set" id="reset_rec_win">
-                        <field name="VAR" id="var_isRecovery">isRecovery</field>
-                        <value name="VALUE"><block type="logic_boolean"><field name="BOOL">FALSE</field></block></value>
+                      <block type="math_change" id="dec_recovery_runs">
+                        <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
+                        <value name="DELTA"><shadow type="math_number"><field name="NUM">-1</field></shadow></value>
+                        <next>
+                          <block type="controls_if" id="check_recovery_complete">
+                            <value name="IF0">
+                              <block type="logic_compare">
+                                <field name="OP">LTE</field>
+                                <value name="A"><block type="variables_get"><field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field></block></value>
+                                <value name="B"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                              </block>
+                            </value>
+                            <statement name="DO0">
+                              <block type="variables_set" id="reset_stake_complete">
+                                <field name="VAR" id="var_currentStake">currentStake</field>
+                                <value name="VALUE"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
+                                <next>
+                                  <block type="variables_set" id="reset_deficit_complete">
+                                    <field name="VAR" id="var_negativeDeficit">negativeDeficit</field>
+                                    <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                    <next>
+                                      <block type="variables_set" id="reset_runs_zero">
+                                        <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
+                                        <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                      </block>
+                                    </next>
+                                  </block>
+                                </next>
+                              </block>
+                            </statement>
+                          </block>
+                        </next>
                       </block>
                     </next>
                   </block>
@@ -248,19 +264,60 @@ const buildOver1Under8SplitSniperXml = (symbol: string) => {
                 <field name="VAR" id="var_lossStreak">lossStreak</field>
                 <value name="DELTA"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
                 <next>
-                  <block type="variables_set" id="set_rec_true">
-                    <field name="VAR" id="var_isRecovery">isRecovery</field>
-                    <value name="VALUE"><block type="logic_boolean"><field name="BOOL">TRUE</field></block></value>
+                  <block type="math_change" id="add_deficit_loss">
+                    <field name="VAR" id="var_negativeDeficit">negativeDeficit</field>
+                    <value name="DELTA"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
                     <next>
-                      <block type="variables_set" id="scale_stake">
-                        <field name="VAR" id="var_currentStake">currentStake</field>
-                        <value name="VALUE">
-                          <block type="math_arithmetic">
-                            <field name="OP">MULTIPLY</field>
-                            <value name="A"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
-                            <value name="B"><shadow type="math_number"><field name="NUM">1.5</field></shadow></value>
+                      <block type="variables_set" id="set_recovery_runs_3">
+                        <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
+                        <value name="VALUE"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+                        <next>
+                          <block type="variables_set" id="calc_recovery_stake">
+                            <field name="VAR" id="var_currentStake">currentStake</field>
+                            <value name="VALUE">
+                              <block type="math_arithmetic">
+                                <field name="OP">DIVIDE</field>
+                                <value name="A">
+                                  <block type="math_round">
+                                    <field name="OP">ROUND</field>
+                                    <value name="NUM">
+                                      <block type="math_arithmetic">
+                                        <field name="OP">MULTIPLY</field>
+                                        <value name="A">
+                                          <block type="math_arithmetic">
+                                            <field name="OP">DIVIDE</field>
+                                            <value name="A">
+                                              <block type="math_arithmetic">
+                                                <field name="OP">ADD</field>
+                                                <value name="A"><block type="variables_get"><field name="VAR" id="var_negativeDeficit">negativeDeficit</field></block></value>
+                                                <value name="B">
+                                                  <block type="math_arithmetic">
+                                                    <field name="OP">MULTIPLY</field>
+                                                    <value name="A"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
+                                                    <value name="B"><shadow type="math_number"><field name="NUM">0.19</field></shadow></value>
+                                                  </block>
+                                                </value>
+                                              </block>
+                                            </value>
+                                            <value name="B"><shadow type="math_number"><field name="NUM">0.57</field></shadow></value>
+                                          </block>
+                                        </value>
+                                        <value name="B"><shadow type="math_number"><field name="NUM">100</field></shadow></value>
+                                      </block>
+                                    </value>
+                                  </block>
+                                </value>
+                                <value name="B"><shadow type="math_number"><field name="NUM">100</field></shadow></value>
+                              </block>
+                            </value>
+                            <next>
+                              <block type="timeout" id="cooldown_3_ticks">
+                                <statement name="TIMEOUTSTACK"></statement>
+                                <value name="SECONDS"><shadow type="math_number"><field name="NUM">${cooldownSeconds}</field></shadow></value>
+                              </block>
+                            </next>
                           </block>
-                        </value>
+                        </next>
                       </block>
                     </next>
                   </block>
@@ -284,8 +341,14 @@ const buildOver1Under8SplitSniperXml = (symbol: string) => {
                         </value>
                         <value name="B">
                           <block type="logic_compare">
-                            <field name="OP">GT</field>
-                            <value name="A"><block type="variables_get"><field name="VAR" id="var_totalProfit">totalProfit</field></block></value>
+                            <field name="OP">GTE</field>
+                            <value name="A">
+                              <block type="math_arithmetic">
+                                <field name="OP">MINUS</field>
+                                <value name="A"><block type="variables_get"><field name="VAR" id="var_totalProfit">totalProfit</field></block></value>
+                                <value name="B"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
+                              </block>
+                            </value>
                             <value name="B">
                               <block type="math_single">
                                 <field name="OP">NEG</field>
