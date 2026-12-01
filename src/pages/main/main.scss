@@ -986,6 +986,44 @@ joyride-content {
         box-shadow: 0 0 1.4rem rgba(34, 211, 238, 0.22);
     }
 
+    &--coming-soon {
+        opacity: 0.52;
+        filter: grayscale(45%);
+        border-color: rgba(148, 163, 184, 0.3);
+        box-shadow: none;
+        pointer-events: none;
+
+        &:hover {
+            transform: none;
+            border-color: rgba(148, 163, 184, 0.3);
+            box-shadow: none;
+        }
+
+        .strategy-tag {
+            color: #94a3b8;
+        }
+
+        .confidence-badge {
+            background: rgba(148, 163, 184, 0.2);
+            color: #94a3b8;
+        }
+
+        .free-bots-btn,
+        .free-bots-btn--disabled {
+            background: rgba(100, 116, 139, 0.35);
+            border-color: rgba(148, 163, 184, 0.25);
+            color: #94a3b8;
+            cursor: not-allowed;
+
+            &:hover,
+            &:active {
+                background: rgba(100, 116, 139, 0.35);
+                border-color: rgba(148, 163, 184, 0.25);
+                transform: none;
+            }
+        }
+    }
+
     .free-bots-header {
         display: flex;
         justify-content: space-between;
