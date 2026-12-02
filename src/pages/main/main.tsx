@@ -76,6 +76,36 @@ type TFreeBotStrategy = {
     comingSoon?: boolean;
 };
 
+const getBlocklyNumberVar = (
+    blockId: string,
+    fallback: number,
+    varName?: string
+): number => {
+    try {
+        const Blockly = (window as any).Blockly;
+        const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
+        if (!ws) return fallback;
+
+        let targetBlock = ws.getBlockById?.(blockId);
+
+        if (!targetBlock && varName && typeof ws.getAllBlocks === 'function') {
+            const allBlocks = ws.getAllBlocks(false) || [];
+            targetBlock = allBlocks.find((b: any) => {
+                if (b?.type !== 'variables_set') return false;
+                const fieldVar = b.getField?.('VAR');
+                const name = fieldVar?.getText?.() || b.getFieldValue?.('VAR');
+                return name === varName;
+            });
+        }
+
+        const valueInput = targetBlock?.getInputTargetBlock?.('VALUE');
+        const num = Number(valueInput?.getFieldValue?.('NUM'));
+        return Number.isFinite(num) && num > 0 ? num : fallback;
+    } catch {
+        return fallback;
+    }
+};
+
 const buildOver1Under8SplitSniperXml = (symbol: string) => {
     const safeSymbol = symbol && symbol.trim() ? symbol.trim() : 'R_10';
     const cooldownSeconds = safeSymbol.startsWith('1HZ') ? 3 : 6;
@@ -536,17 +566,24 @@ const AppWrapper = observer(() => {
         symbol: string;
     } | null>(null);
     const free_bot_alert_fired = React.useRef<boolean>(false);
+    const prev_bot_runs = React.useRef<number>(0);
     const current_bot_profit = Number((summary_card as any)?.total_profit ?? (summary_card as any)?.profit ?? 0);
     const current_bot_runs = Number((summary_card as any)?.total_runs ?? 0);
 
     React.useEffect(() => {
         if (!active_free_bot_id) {
             free_bot_alert_fired.current = false;
+            prev_bot_runs.current = 0;
             return;
         }
 
-        const takeProfitTarget = 3.0;
-        const stopLossLimit = 3.5;
+        if (current_bot_runs === 1 && prev_bot_runs.current === 0) {
+            free_bot_alert_fired.current = false;
+        }
+        prev_bot_runs.current = current_bot_runs;
+
+        const takeProfitTarget = getBlocklyNumberVar('init_tp', 3.0, 'takeProfit');
+        const stopLossLimit = getBlocklyNumberVar('init_sl', 3.5, 'stopLoss');
 
         if (free_bot_alert_fired.current || current_bot_runs === 0) return;
 
@@ -1090,12 +1127,6 @@ const AppWrapper = observer(() => {
     }, [pending_free_bot_load, active_tab, is_loading, injectCustomFreeBotXml]);
 
     React.useEffect(() => {
-        if (active_tab !== BOT_BUILDER && !pending_free_bot_load) {
-            setActiveFreeBotId(null);
-        }
-    }, [active_tab, pending_free_bot_load]);
-
-    React.useEffect(() => {
         updateTabShadowsHeight();
 
         if (is_open) {
@@ -1218,6 +1249,7 @@ const AppWrapper = observer(() => {
 
         const targetSymbol = selected_free_bot_market || 'R_10';
         free_bot_alert_fired.current = false;
+        prev_bot_runs.current = 0;
 
         setPendingFreeBotLoad({
             id: bot.id,
