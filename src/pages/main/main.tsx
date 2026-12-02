@@ -311,9 +311,38 @@ const buildOver1Under8SplitSniperXml = (symbol: string) => {
                               </block>
                             </value>
                             <next>
-                              <block type="timeout" id="cooldown_3_ticks">
-                                <statement name="TIMEOUTSTACK"></statement>
-                                <value name="SECONDS"><shadow type="math_number"><field name="NUM">${cooldownSeconds}</field></shadow></value>
+                              <block type="controls_if" id="reset_stake_on_2nd_loss">
+                                <value name="IF0">
+                                  <block type="logic_compare">
+                                    <field name="OP">EQ</field>
+                                    <value name="A"><block type="variables_get"><field name="VAR" id="var_lossStreak">lossStreak</field></block></value>
+                                    <value name="B"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+                                  </block>
+                                </value>
+                                <statement name="DO0">
+                                  <block type="variables_set" id="set_curr_stake_initial_2_losses">
+                                    <field name="VAR" id="var_currentStake">currentStake</field>
+                                    <value name="VALUE"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
+                                    <next>
+                                      <block type="variables_set" id="clear_deficit_2_losses">
+                                        <field name="VAR" id="var_negativeDeficit">negativeDeficit</field>
+                                        <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                        <next>
+                                          <block type="variables_set" id="clear_runs_2_losses">
+                                            <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
+                                            <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                          </block>
+                                        </next>
+                                      </block>
+                                    </next>
+                                  </block>
+                                </statement>
+                                <next>
+                                  <block type="timeout" id="cooldown_3_ticks">
+                                    <statement name="TIMEOUTSTACK"></statement>
+                                    <value name="SECONDS"><shadow type="math_number"><field name="NUM">${cooldownSeconds}</field></shadow></value>
+                                  </block>
+                                </next>
                               </block>
                             </next>
                           </block>
