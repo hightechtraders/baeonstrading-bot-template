@@ -37,106 +37,60 @@ body {
   border: 1px solid var(--border-normal) !important;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.04) !important;
 }
-// ==========================================
-// BLOCKLY WORKSPACE & DROPDOWN DARK OVERRIDES
-// ==========================================
 
+// =======================================================
+// BLOCKLY WORKSPACE & DROPDOWN DARK OVERRIDES (FIXED)
+// =======================================================
 .blocklySvg {
   background-color: #030712 !important;
 }
-
+.blocklyMainBackground {
+  fill: #030712 !important;
+}
 .blocklyFlyoutBackground {
   fill: #0b0f19 !important;
-  fill-opacity: 0.95 !important;
+  fill-opacity: 0.96 !important;
 }
-
-// Shadow / variable blocks (e.g., stake, recoveryRunsLeft)
-.blocklyDisabled > .blocklyPath,
-.blocklyPathDark,
-.blocklyPathLight,
-.blocklyDraggable > .blocklyPath[fill="#cccccc"],
-.blocklyDraggable > .blocklyPath[fill="#e0e0e0"],
-.blocklyDraggable > .blocklyPath[fill="#d6d6d6"],
-.blocklyPath[style*="fill: rgb(204, 204, 204)"],
-.blocklyPath[style*="fill: rgb(224, 224, 224)"] {
+/* 1. Default text on light-grey block bodies ("set", "to", "change", "by", "if") */
+.blocklyText {
+  fill: #0f172a !important;
+  font-weight: 600 !important;
+}
+/* 2. Dark dropdowns & editable number pills -> White text so it's readable! */
+.blocklyDropdownRect,
+.blocklyEditableText > rect {
   fill: #1e293b !important;
   stroke: #475569 !important;
 }
-
-.blocklyDisabled > .blocklyText,
-.blocklyDisabled .blocklyDropdownText {
-  fill: #f8fafc !important;
-  opacity: 1 !important;
-}
-
-// Input boxes and text labels inside blocks
-.blocklyEditableText > rect,
-.blocklyNonEditableText > rect {
-  fill: #0f172a !important;
-  stroke: #00f0ff !important;
-  stroke-width: 1px !important;
-}
-
+.blocklyDropdownText,
 .blocklyEditableText > text,
-.blocklyNonEditableText > text,
-.blocklyText {
+.blocklyEditableText .blocklyText {
   fill: #f8fafc !important;
-  font-weight: 500 !important;
+  font-weight: 600 !important;
 }
-
-.blocklyDropdownRect {
-  fill: #0f172a !important;
-  stroke: #00a86b !important;
+/* 3. Keep top blue/teal header text ("1. Trade parameters", "Run once at start") white */
+.blocklyDraggable > .blocklyPath[fill^="#2"],
+.blocklyDraggable > .blocklyPath[fill^="#1"],
+.blocklyDraggable > .blocklyPath[fill^="#0"] {
+  & ~ .blocklyText {
+    fill: #ffffff !important;
+  }
 }
-
-.blocklyDropdownText {
-  fill: #ffffff !important;
-}
-
-// Open dropdown menu attached to <body> (e.g., Volatility indices list)
-body > .blocklyDropDownDiv,
-.blocklyDropDownDiv {
-  background-color: #0b0f19 !important;
-  border: 1px solid #00f0ff !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.85) !important;
-}
-
-.blocklyDropDownDiv .blocklyDropDownContent,
-.blocklyDropDownDiv .goog-menu,
-.blocklyWidgetDiv .goog-menu {
-  background-color: #0b0f19 !important;
-  color: #f8fafc !important;
-}
-
-.blocklyDropDownDiv .goog-menuitem,
-.blocklyWidgetDiv .goog-menuitem {
-  color: #f8fafc !important;
-  background-color: transparent !important;
-}
-
-.blocklyDropDownDiv .goog-menuitem-content,
-.blocklyWidgetDiv .goog-menuitem-content {
-  color: #f8fafc !important;
-}
-
-.blocklyDropDownDiv .goog-menuitem-checkbox,
-.blocklyWidgetDiv .goog-menuitem-checkbox {
-  filter: invert(1) brightness(2);
-}
-
-.blocklyDropDownDiv .goog-menuitem-highlight,
-.blocklyDropDownDiv .goog-menuitem:hover,
-.blocklyWidgetDiv .goog-menuitem-highlight,
-.blocklyWidgetDiv .goog-menuitem:hover {
+/* 4. HTML Input box when clicking a number to type (e.g., editing 0.35 -> 1.00) */
+.blocklyHtmlInput {
   background-color: #1e293b !important;
+  color: #f8fafc !important;
+  border: 1px solid #38bdf8 !important;
 }
-
-.blocklyDropDownDiv .goog-menuitem-highlight .goog-menuitem-content,
-.blocklyDropDownDiv .goog-menuitem:hover .goog-menuitem-content {
-  color: #00f0ff !important;
-}
-
-.blocklyDropDownDiv .blocklyMenuScrollArrow {
-  background-color: #030712 !important;
-  color: #00f0ff !important;
+/* 5. Dropdown menus appended to document.body */
+.blocklyDropDownDiv {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+  .goog-menuitem-content {
+    color: #f8fafc !important;
+  }
+  .goog-menuitem-highlight {
+    background-color: #1e293b !important;
+  }
 }
