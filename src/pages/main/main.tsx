@@ -19,7 +19,7 @@ import { CONNECTION_STATUS } from '@/external/bot-skeleton/services/api/observab
 import { isDbotRTL } from '@/external/bot-skeleton/utils/workspace';
 import { useApiBase } from '@/hooks/useApiBase';
 import { useStore } from '@/hooks/useStore';
-import { RiskManager } from '../../Aiscanner/riskManager';
+import { AudioAlerts } from '../../Aiscanner/audioAlerts';
 import {
     disableUrlParameterApplication,
     enableUrlParameterApplication,
@@ -528,6 +528,36 @@ const AppWrapper = observer(() => {
         id: string;
         symbol: string;
     } | null>(null);
+    const free_bot_alert_fired = React.useRef<boolean>(false);
+
+    React.useEffect(() => {
+        if (!active_free_bot_id) {
+            free_bot_alert_fired.current = false;
+            return;
+        }
+
+        const totalProfit = Number((summary_card as any)?.profit ?? 0);
+        const totalRuns = Number((summary_card as any)?.total_runs ?? 0);
+        const takeProfitTarget = 3.0;
+        const stopLossLimit = 3.5;
+
+        if (free_bot_alert_fired.current || totalRuns === 0) return;
+
+        if (totalProfit >= takeProfitTarget) {
+            free_bot_alert_fired.current = true;
+            stopBot?.();
+            AudioAlerts.showModal('PROFIT', totalProfit, takeProfitTarget, totalRuns);
+        } else if (totalProfit <= -stopLossLimit) {
+            free_bot_alert_fired.current = true;
+            stopBot?.();
+            AudioAlerts.showModal('LOSS', totalProfit, stopLossLimit, totalRuns);
+        }
+    }, [
+        active_free_bot_id,
+        (summary_card as any)?.profit,
+        (summary_card as any)?.total_runs,
+        stopBot,
+    ]);
 
     const [working_strategies] = useState<TFreeBotStrategy[]>([
         {
@@ -1185,16 +1215,7 @@ const AppWrapper = observer(() => {
         if (bot.comingSoon) return;
 
         const targetSymbol = selected_free_bot_market || 'R_10';
-
-        RiskManager.configure(3.5, 3.0, {
-            stake: 0.35,
-            maxStake: 2.0,
-            takeProfit: 3.0,
-            stopLoss: 3.5,
-            recoveryRunsTarget: 3,
-            cooldownTicks: 3,
-            maxConsecutiveLosses: 3,
-        });
+        free_bot_alert_fired.current = false;
 
         setPendingFreeBotLoad({
             id: bot.id,
