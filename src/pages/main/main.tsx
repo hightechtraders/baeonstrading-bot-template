@@ -567,6 +567,8 @@ const AppWrapper = observer(() => {
     } | null>(null);
     const free_bot_alert_fired = React.useRef<boolean>(false);
     const prev_bot_runs = React.useRef<number>(0);
+    const prev_bot_running = React.useRef<boolean>(false);
+    const is_bot_running = Boolean((run_panel as any)?.is_running);
     const current_bot_profit = Number((summary_card as any)?.total_profit ?? (summary_card as any)?.profit ?? 0);
     const current_bot_runs = Number((summary_card as any)?.total_runs ?? 0);
 
@@ -574,10 +576,15 @@ const AppWrapper = observer(() => {
         if (!active_free_bot_id) {
             free_bot_alert_fired.current = false;
             prev_bot_runs.current = 0;
+            prev_bot_running.current = is_bot_running;
             return;
         }
 
-        if (current_bot_runs === 1 && prev_bot_runs.current === 0) {
+        const justStarted = !prev_bot_running.current && is_bot_running;
+        const justStopped = prev_bot_running.current && !is_bot_running;
+        prev_bot_running.current = is_bot_running;
+
+        if (justStarted || (current_bot_runs === 1 && prev_bot_runs.current === 0)) {
             free_bot_alert_fired.current = false;
         }
         prev_bot_runs.current = current_bot_runs;
@@ -595,8 +602,15 @@ const AppWrapper = observer(() => {
             free_bot_alert_fired.current = true;
             stopBot?.();
             AudioAlerts.showModal('LOSS', current_bot_profit, stopLossLimit, current_bot_runs);
+        } else if (justStopped) {
+            free_bot_alert_fired.current = true;
+            if (current_bot_profit >= 0) {
+                AudioAlerts.showModal('PROFIT', current_bot_profit, takeProfitTarget, current_bot_runs);
+            } else {
+                AudioAlerts.showModal('LOSS', current_bot_profit, stopLossLimit, current_bot_runs);
+            }
         }
-    }, [active_free_bot_id, current_bot_profit, current_bot_runs, stopBot]);
+    }, [active_free_bot_id, is_bot_running, current_bot_profit, current_bot_runs, stopBot]);
 
     const [working_strategies] = useState<TFreeBotStrategy[]>([
         {
