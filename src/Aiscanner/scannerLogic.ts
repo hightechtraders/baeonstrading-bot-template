@@ -50,7 +50,7 @@ export class ScannerLogic {
     // COOLDOWN STATE
     // ==========================================
     private consecutiveLosses: number = 0;
-    private readonly MAX_CONSECUTIVE_LOSSES = 2;
+    private readonly MAX_CONSECUTIVE_LOSSES = 3;
     private cooldownTicksRemaining: number = 0;
     private readonly COOLDOWN_DURATION_TICKS = 15;
 
