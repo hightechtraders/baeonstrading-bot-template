@@ -99,11 +99,10 @@ export class AudioAlerts {
     setTimeout(() => { backdrop.style.opacity = '1'; card.style.transform = 'scale(1)'; }, 10);
 
     const dismissModal = () => {
-      backdrop.style.opacity = '0'; card.style.transform = 'scale(0.9)';
+      backdrop.style.opacity = '0';
+      card.style.transform = 'scale(0.9)';
       setTimeout(() => {
         backdrop.remove();
-        const el = document.querySelector('#id-dashboard') || document.querySelector('.dbot-tab__dashboard');
-        if (el) (el as HTMLElement).click();
       }, 250);
     };
 
