@@ -122,8 +122,8 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
     <variable id="var_negativeDeficit">negativeDeficit</variable>
     <variable id="var_recoveryRunsLeft">recoveryRunsLeft</variable>
     <variable id="var_predictionDigit">predictionDigit</variable>
-    <variable id="var_totalRuns">totalRuns</variable>
-    <variable id="var_maxRunsPerSprint">maxRunsPerSprint</variable>
+    <variable id="var_winStreak">winStreak</variable>
+    <variable id="var_maxWinStreak">maxWinStreak</variable>
   </variables>
   <block type="trade_definition" id="trade_def_sniper" deletable="false" x="0" y="60">
     <statement name="TRADE_OPTIONS">
@@ -200,13 +200,13 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                                             <field name="VAR" id="var_predictionDigit">predictionDigit</field>
                                             <value name="VALUE"><shadow type="math_number"><field name="NUM">${safePrediction}</field></shadow></value>
                                             <next>
-                                              <block type="variables_set" id="init_total_runs">
-                                                <field name="VAR" id="var_totalRuns">totalRuns</field>
+                                              <block type="variables_set" id="init_win_streak">
+                                                <field name="VAR" id="var_winStreak">winStreak</field>
                                                 <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
                                                 <next>
-                                                  <block type="variables_set" id="init_max_runs_sprint">
-                                                    <field name="VAR" id="var_maxRunsPerSprint">maxRunsPerSprint</field>
-                                                    <value name="VALUE"><shadow type="math_number"><field name="NUM">12</field></shadow></value>
+                                                  <block type="variables_set" id="init_max_win_streak">
+                                                    <field name="VAR" id="var_maxWinStreak">maxWinStreak</field>
+                                                    <value name="VALUE"><shadow type="math_number"><field name="NUM">6</field></shadow></value>
                                                   </block>
                                                 </next>
                                               </block>
@@ -250,20 +250,20 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
   </block>
   <block type="after_purchase" id="after_sniper" x="760" y="60">
     <statement name="AFTERPURCHASE_STACK">
-      <block type="math_change" id="inc_total_runs">
-        <field name="VAR" id="var_totalRuns">totalRuns</field>
-        <value name="DELTA"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+      <block type="math_change" id="add_profit">
+        <field name="VAR" id="var_totalProfit">totalProfit</field>
+        <value name="DELTA"><block type="read_details"><field name="DETAIL_INDEX">4</field></block></value>
         <next>
-          <block type="math_change" id="add_profit">
-            <field name="VAR" id="var_totalProfit">totalProfit</field>
-            <value name="DELTA"><block type="read_details"><field name="DETAIL_INDEX">4</field></block></value>
-            <next>
-              <block type="controls_if" id="win_loss_branch">
-                <mutation xmlns="http://www.w3.org/1999/xhtml" else="1"></mutation>
-                <value name="IF0">
-                  <block type="contract_check_result"><field name="CHECK_RESULT">win</field></block>
-                </value>
-                <statement name="DO0">
+          <block type="controls_if" id="win_loss_branch">
+            <mutation xmlns="http://www.w3.org/1999/xhtml" else="1"></mutation>
+            <value name="IF0">
+              <block type="contract_check_result"><field name="CHECK_RESULT">win</field></block>
+            </value>
+            <statement name="DO0">
+              <block type="math_change" id="inc_win_streak">
+                <field name="VAR" id="var_winStreak">winStreak</field>
+                <value name="DELTA"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+                <next>
                   <block type="variables_set" id="reset_streak_immediate">
                     <field name="VAR" id="var_lossStreak">lossStreak</field>
                     <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
@@ -314,8 +314,14 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                       </block>
                     </next>
                   </block>
-                </statement>
-                <statement name="ELSE">
+                </next>
+              </block>
+            </statement>
+            <statement name="ELSE">
+              <block type="variables_set" id="reset_win_streak_on_loss">
+                <field name="VAR" id="var_winStreak">winStreak</field>
+                <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                <next>
                   <block type="math_change" id="inc_streak">
                     <field name="VAR" id="var_lossStreak">lossStreak</field>
                     <value name="DELTA"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
@@ -419,62 +425,62 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                       </block>
                     </next>
                   </block>
-                </statement>
-                <next>
-                  <block type="controls_if" id="guard_trade_again">
-                    <value name="IF0">
+                </next>
+              </block>
+            </statement>
+            <next>
+              <block type="controls_if" id="guard_trade_again">
+                <value name="IF0">
+                  <block type="logic_operation">
+                    <field name="OP">AND</field>
+                    <value name="A">
                       <block type="logic_operation">
                         <field name="OP">AND</field>
                         <value name="A">
-                          <block type="logic_operation">
-                            <field name="OP">AND</field>
-                            <value name="A">
-                              <block type="logic_compare">
-                                <field name="OP">LT</field>
-                                <value name="A"><block type="variables_get"><field name="VAR" id="var_totalProfit">totalProfit</field></block></value>
-                                <value name="B"><block type="variables_get"><field name="VAR" id="var_takeProfit">takeProfit</field></block></value>
-                              </block>
-                            </value>
-                            <value name="B">
-                              <block type="logic_compare">
-                                <field name="OP">GT</field>
-                                <value name="A"><block type="variables_get"><field name="VAR" id="var_totalProfit">totalProfit</field></block></value>
-                                <value name="B">
-                                  <block type="math_single">
-                                    <field name="OP">NEG</field>
-                                    <value name="NUM"><block type="variables_get"><field name="VAR" id="var_stopLoss">stopLoss</field></block></value>
-                                  </block>
-                                </value>
-                              </block>
-                            </value>
+                          <block type="logic_compare">
+                            <field name="OP">LT</field>
+                            <value name="A"><block type="variables_get"><field name="VAR" id="var_totalProfit">totalProfit</field></block></value>
+                            <value name="B"><block type="variables_get"><field name="VAR" id="var_takeProfit">takeProfit</field></block></value>
                           </block>
                         </value>
                         <value name="B">
-                          <block type="logic_operation">
-                            <field name="OP">AND</field>
-                            <value name="A">
-                              <block type="logic_compare">
-                                <field name="OP">LT</field>
-                                <value name="A"><block type="variables_get"><field name="VAR" id="var_lossStreak">lossStreak</field></block></value>
-                                <value name="B"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
-                              </block>
-                            </value>
+                          <block type="logic_compare">
+                            <field name="OP">GT</field>
+                            <value name="A"><block type="variables_get"><field name="VAR" id="var_totalProfit">totalProfit</field></block></value>
                             <value name="B">
-                              <block type="logic_compare">
-                                <field name="OP">LT</field>
-                                <value name="A"><block type="variables_get"><field name="VAR" id="var_totalRuns">totalRuns</field></block></value>
-                                <value name="B"><block type="variables_get"><field name="VAR" id="var_maxRunsPerSprint">maxRunsPerSprint</field></block></value>
+                              <block type="math_single">
+                                <field name="OP">NEG</field>
+                                <value name="NUM"><block type="variables_get"><field name="VAR" id="var_stopLoss">stopLoss</field></block></value>
                               </block>
                             </value>
                           </block>
                         </value>
                       </block>
                     </value>
-                    <statement name="DO0">
-                      <block type="trade_again" id="trade_again_sniper"></block>
-                    </statement>
+                    <value name="B">
+                      <block type="logic_operation">
+                        <field name="OP">AND</field>
+                        <value name="A">
+                          <block type="logic_compare">
+                            <field name="OP">LT</field>
+                            <value name="A"><block type="variables_get"><field name="VAR" id="var_lossStreak">lossStreak</field></block></value>
+                            <value name="B"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+                          </block>
+                        </value>
+                        <value name="B">
+                          <block type="logic_compare">
+                            <field name="OP">LT</field>
+                            <value name="A"><block type="variables_get"><field name="VAR" id="var_winStreak">winStreak</field></block></value>
+                            <value name="B"><block type="variables_get"><field name="VAR" id="var_maxWinStreak">maxWinStreak</field></block></value>
+                          </block>
+                        </value>
+                      </block>
+                    </value>
                   </block>
-                </next>
+                </value>
+                <statement name="DO0">
+                  <block type="trade_again" id="trade_again_sniper"></block>
+                </statement>
               </block>
             </next>
           </block>
@@ -593,9 +599,50 @@ const AppWrapper = observer(() => {
         prediction: number;
         strategyName: string;
     } | null>(null);
+    const has_cleared_initial_workspace = React.useRef<boolean>(false);
     const free_bot_alert_fired = React.useRef<boolean>(false);
     const prev_bot_runs = React.useRef<number>(0);
     const prev_bot_running = React.useRef<boolean>(false);
+
+    React.useEffect(() => {
+        if (has_cleared_initial_workspace.current) return;
+
+        try {
+            Object.keys(localStorage).forEach(key => {
+                if (
+                    key.toLowerCase().includes('workspace') ||
+                    key.toLowerCase().includes('dbot_auto_save')
+                ) {
+                    localStorage.removeItem(key);
+                }
+            });
+        } catch {
+            // Ignore storage access errors
+        }
+
+        if (is_loading) return;
+
+        clear?.();
+
+        if (!pending_free_bot_load) {
+            const Blockly = (window as any).Blockly;
+            const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
+            const hasStaleCustomBot = ws
+                ?.getAllBlocks?.(false)
+                ?.some((b: any) => b?.id === 'trade_def_sniper');
+
+            if (hasStaleCustomBot) {
+                const lm = load_modal as any;
+                if (typeof lm?.onResetComplete === 'function') {
+                    lm.onResetComplete();
+                } else if (typeof (blockly_store as any)?.resetWorkspace === 'function') {
+                    (blockly_store as any).resetWorkspace();
+                }
+            }
+        }
+
+        has_cleared_initial_workspace.current = true;
+    }, [is_loading, pending_free_bot_load, clear, load_modal, blockly_store]);
 
     const stats = (transactions as any)?.statistics || {};
     const is_bot_running = Boolean(
