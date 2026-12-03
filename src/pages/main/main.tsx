@@ -106,8 +106,9 @@ const getBlocklyNumberVar = (
     }
 };
 
-const buildOver1Under8SplitSniperXml = (symbol: string) => {
+const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
     const safeSymbol = symbol && symbol.trim() ? symbol.trim() : 'R_10';
+    const safePrediction = Number.isInteger(predictionDigit) ? predictionDigit : 1;
     const cooldownSeconds = safeSymbol.startsWith('1HZ') ? 3 : 6;
     return `<xml xmlns="https://developers.google.com/blockly/xml" is_dbot="true" collection="false">
   <variables>
@@ -197,7 +198,7 @@ const buildOver1Under8SplitSniperXml = (symbol: string) => {
                                         <next>
                                           <block type="variables_set" id="init_pred_digit">
                                             <field name="VAR" id="var_predictionDigit">predictionDigit</field>
-                                            <value name="VALUE"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+                                            <value name="VALUE"><shadow type="math_number"><field name="NUM">${safePrediction}</field></shadow></value>
                                             <next>
                                               <block type="variables_set" id="init_total_runs">
                                                 <field name="VAR" id="var_totalRuns">totalRuns</field>
@@ -589,6 +590,8 @@ const AppWrapper = observer(() => {
     const [pending_free_bot_load, setPendingFreeBotLoad] = useState<{
         id: string;
         symbol: string;
+        prediction: number;
+        strategyName: string;
     } | null>(null);
     const free_bot_alert_fired = React.useRef<boolean>(false);
     const prev_bot_runs = React.useRef<number>(0);
@@ -704,8 +707,10 @@ const AppWrapper = observer(() => {
             strategyName: 'Over 2, Recovery Under 7',
             contractType: 'DIGITOVER',
             barrierLabel: 'Over 2 Under 7',
+            durationLabel: '1 tick',
+            prediction: 2,
             confidence: '88%',
-            comingSoon: true,
+            comingSoon: false,
         },
         {
             id: 'strat_5',
@@ -1101,10 +1106,14 @@ const AppWrapper = observer(() => {
     }, []);
 
     const injectCustomFreeBotXml = React.useCallback(
-        async (symbol: string): Promise<boolean> => {
+        async (
+            symbol: string,
+            prediction = 1,
+            strategyName = 'Over 1 Under 8 - 3 Run Split Sniper'
+        ): Promise<boolean> => {
             try {
                 const safeSymbol = symbol && symbol.trim() ? symbol.trim() : 'R_10';
-                const xmlText = buildOver1Under8SplitSniperXml(safeSymbol);
+                const xmlText = buildSplitSniperXml(safeSymbol, prediction);
                 const Blockly = (window as any).Blockly;
                 const workspace =
                     Blockly?.derivWorkspace ||
@@ -1121,7 +1130,7 @@ const AppWrapper = observer(() => {
                 if (typeof lm?.loadStrategyToWorkspace === 'function') {
                     await lm.loadStrategyToWorkspace({
                         id: `free_bot_${Date.now()}`,
-                        name: 'Over 1 Under 8 - 3 Run Split Sniper',
+                        name: strategyName,
                         xml: xmlText,
                         save_type: 'unsaved',
                         timestamp: Date.now(),
@@ -1149,7 +1158,7 @@ const AppWrapper = observer(() => {
 
                 return false;
             } catch (e) {
-                console.error('[FreeBots] Failed to inject custom Over 1 Under 8 XML:', e);
+                console.error('[FreeBots] Failed to inject custom Split Sniper XML:', e);
                 return false;
             }
         },
@@ -1166,7 +1175,11 @@ const AppWrapper = observer(() => {
 
         const tryInject = async () => {
             if (cancelled) return;
-            const loaded = await injectCustomFreeBotXml(pending_free_bot_load.symbol);
+            const loaded = await injectCustomFreeBotXml(
+                pending_free_bot_load.symbol,
+                pending_free_bot_load.prediction,
+                pending_free_bot_load.strategyName
+            );
             if (cancelled) return;
 
             if (loaded) {
@@ -1178,7 +1191,11 @@ const AppWrapper = observer(() => {
                         ?.getAllBlocks?.(false)
                         ?.some((b: any) => b?.id === 'trade_def_sniper');
                     if (!survived) {
-                        await injectCustomFreeBotXml(pending_free_bot_load.symbol);
+                        await injectCustomFreeBotXml(
+                            pending_free_bot_load.symbol,
+                            pending_free_bot_load.prediction,
+                            pending_free_bot_load.strategyName
+                        );
                     }
                     setActiveFreeBotId(pending_free_bot_load.id);
                     setPendingFreeBotLoad(null);
@@ -1328,9 +1345,17 @@ const AppWrapper = observer(() => {
         free_bot_alert_fired.current = false;
         prev_bot_runs.current = 0;
 
+        const Blockly = (window as any).Blockly;
+        const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
+        if (ws?.getAllBlocks?.(false)?.some((b: any) => b?.id === 'trade_def_sniper')) {
+            ws.clear?.();
+        }
+
         setPendingFreeBotLoad({
             id: bot.id,
             symbol: targetSymbol,
+            prediction: bot.prediction ?? 1,
+            strategyName: bot.strategyName,
         });
         setActiveTab(BOT_BUILDER);
     };
