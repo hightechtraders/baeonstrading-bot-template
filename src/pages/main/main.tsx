@@ -685,7 +685,7 @@ const AppWrapper = observer(() => {
             barrierLabel: 'Over 1 Under 8',
             durationLabel: '1 tick',
             prediction: 1,
-            confidence: '88%',
+            confidence: '80%',
             comingSoon: false,
         },
         {
@@ -704,12 +704,12 @@ const AppWrapper = observer(() => {
         },
         {
             id: 'strat_4',
-            strategyName: 'Over 2, Recovery Under 7',
+            strategyName: 'Over 2 Under 7 - Turbo Split Sniper',
             contractType: 'DIGITOVER',
             barrierLabel: 'Over 2 Under 7',
             durationLabel: '1 tick',
             prediction: 2,
-            confidence: '88%',
+            confidence: '70%',
             comingSoon: false,
         },
         {
@@ -1463,7 +1463,7 @@ const AppWrapper = observer(() => {
                                                         <div className='free-bots-header'>
                                                             <span className='strategy-tag'>STRATEGY #{index + 1}</span>
                                                             <span className='confidence-badge'>
-                                                                {isComingSoon ? 'COMING SOON' : `CONFIDENCE ${bot.confidence}`}
+                                                                {isComingSoon ? 'COMING SOON' : `WIN RATE ${bot.confidence}`}
                                                             </span>
                                                         </div>
 
