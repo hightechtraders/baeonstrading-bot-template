@@ -604,45 +604,125 @@ const AppWrapper = observer(() => {
     const prev_bot_runs = React.useRef<number>(0);
     const prev_bot_running = React.useRef<boolean>(false);
 
+    const parseXmlToDom = React.useCallback((xmlString: string, BlocklyInstance: any): Element | null => {
+        if (!xmlString) return null;
+        if (typeof BlocklyInstance?.utils?.xml?.textToDom === 'function') {
+            return BlocklyInstance.utils.xml.textToDom(xmlString);
+        }
+        if (typeof BlocklyInstance?.Xml?.textToDom === 'function') {
+            return BlocklyInstance.Xml.textToDom(xmlString);
+        }
+        if (typeof DOMParser !== 'undefined') {
+            const doc = new DOMParser().parseFromString(xmlString, 'text/xml');
+            return doc?.documentElement || null;
+        }
+        return null;
+    }, []);
+
     React.useEffect(() => {
         if (has_cleared_initial_workspace.current) return;
 
+        // 1. Wipe cached workspace keys from localStorage & sessionStorage immediately
+        const wipeStorageKeys = (storage: Storage) => {
+            try {
+                Object.keys(storage).forEach(key => {
+                    const lower = key.toLowerCase();
+                    if (
+                        lower.includes('workspace') ||
+                        lower.includes('dbot_auto_save') ||
+                        lower.includes('recent_strategies') ||
+                        lower.includes('saved_workspaces')
+                    ) {
+                        storage.removeItem(key);
+                    }
+                });
+            } catch {
+                // Ignore restricted storage contexts
+            }
+        };
+        wipeStorageKeys(localStorage);
+        wipeStorageKeys(sessionStorage);
+
+        // 2. Wipe IndexedDB databases used by DBot / localforage to persist last workspace
         try {
-            Object.keys(localStorage).forEach(key => {
-                if (
-                    key.toLowerCase().includes('workspace') ||
-                    key.toLowerCase().includes('dbot_auto_save')
-                ) {
-                    localStorage.removeItem(key);
-                }
-            });
+            if (typeof indexedDB !== 'undefined') {
+                ['localforage', 'dbot_workspace_db', 'DerivBotWorkspace', 'bot_workspace'].forEach(dbName => {
+                    try {
+                        indexedDB.deleteDatabase(dbName);
+                    } catch {
+                        // Ignore per-DB errors
+                    }
+                });
+            }
         } catch {
-            // Ignore storage access errors
+            // Ignore IndexedDB errors
         }
 
         if (is_loading) return;
 
+        // 3. Clear stale run statistics and transactions from previous session
         clear?.();
-
-        if (!pending_free_bot_load) {
-            const Blockly = (window as any).Blockly;
-            const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
-            const hasStaleCustomBot = ws
-                ?.getAllBlocks?.(false)
-                ?.some((b: any) => b?.id === 'trade_def_sniper');
-
-            if (hasStaleCustomBot) {
-                const lm = load_modal as any;
-                if (typeof lm?.onResetComplete === 'function') {
-                    lm.onResetComplete();
-                } else if (typeof (blockly_store as any)?.resetWorkspace === 'function') {
-                    (blockly_store as any).resetWorkspace();
-                }
-            }
+        try {
+            (transactions as any)?.clear?.();
+        } catch {
+            // Ignore if unavailable
         }
 
+        // 4. Reset Blockly canvas to Deriv's clean default starter blocks once DBot finishes async restore
+        let cancelled = false;
+        let attempts = 0;
+        const maxAttempts = 12;
+
+        const resetToCleanDefaultBlocks = async () => {
+            if (cancelled || pending_free_bot_load) return;
+
+            const Blockly = (window as any).Blockly;
+            const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
+            const blocks = ws?.getAllBlocks?.(false) || [];
+
+            const hasStaleBlocks =
+                blocks.some((b: any) => b?.id === 'trade_def_sniper') ||
+                blocks.length > 10;
+
+            if (hasStaleBlocks && ws) {
+                const lm = load_modal as any;
+                const bs = blockly_store as any;
+
+                if (typeof bs?.resetWorkspace === 'function') {
+                    await bs.resetWorkspace();
+                } else if (typeof lm?.resetBotBuilder === 'function') {
+                    await lm.resetBotBuilder();
+                } else if (typeof lm?.onResetComplete === 'function') {
+                    lm.onResetComplete();
+                } else {
+                    const defaultXml =
+                        (window as any).__DBOT_DEFAULT_XML__ ||
+                        bs?.default_xml ||
+                        lm?.default_strategy_xml;
+                    const xmlDom = defaultXml ? parseXmlToDom(defaultXml, Blockly) : null;
+                    if (xmlDom && typeof Blockly?.Xml?.domToWorkspace === 'function') {
+                        ws.clear?.();
+                        Blockly.Xml.domToWorkspace(xmlDom, ws);
+                        ws.cleanUp?.();
+                        ws.render?.();
+                    }
+                }
+                setActiveFreeBotId(null);
+            }
+
+            attempts += 1;
+            if (attempts < maxAttempts && !cancelled) {
+                setTimeout(resetToCleanDefaultBlocks, 250);
+            }
+        };
+
+        resetToCleanDefaultBlocks();
         has_cleared_initial_workspace.current = true;
-    }, [is_loading, pending_free_bot_load, clear, load_modal, blockly_store]);
+
+        return () => {
+            cancelled = true;
+        };
+    }, [is_loading, pending_free_bot_load, clear, transactions, load_modal, blockly_store, parseXmlToDom]);
 
     const stats = (transactions as any)?.statistics || {};
     const is_bot_running = Boolean(
@@ -1136,21 +1216,6 @@ const AppWrapper = observer(() => {
             }
         };
     }, [active_tab, is_loading]);
-
-    const parseXmlToDom = React.useCallback((xmlString: string, BlocklyInstance: any): Element | null => {
-        if (!xmlString) return null;
-        if (typeof BlocklyInstance?.utils?.xml?.textToDom === 'function') {
-            return BlocklyInstance.utils.xml.textToDom(xmlString);
-        }
-        if (typeof BlocklyInstance?.Xml?.textToDom === 'function') {
-            return BlocklyInstance.Xml.textToDom(xmlString);
-        }
-        if (typeof DOMParser !== 'undefined') {
-            const doc = new DOMParser().parseFromString(xmlString, 'text/xml');
-            return doc?.documentElement || null;
-        }
-        return null;
-    }, []);
 
     const injectCustomFreeBotXml = React.useCallback(
         async (
