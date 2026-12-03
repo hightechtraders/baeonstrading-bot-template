@@ -547,7 +547,7 @@ const sendRawDerivRequest = async (
 
 const AppWrapper = observer(() => {
     const { connectionStatus } = useApiBase();
-    const { dashboard, load_modal, run_panel, quick_strategy, summary_card, blockly_store } = useStore();
+    const { dashboard, load_modal, run_panel, quick_strategy, summary_card, blockly_store, transactions } = useStore();
     const { is_loading } = blockly_store;
     const {
         active_tab,
@@ -593,12 +593,29 @@ const AppWrapper = observer(() => {
     const free_bot_alert_fired = React.useRef<boolean>(false);
     const prev_bot_runs = React.useRef<number>(0);
     const prev_bot_running = React.useRef<boolean>(false);
-    const is_bot_running = Boolean((run_panel as any)?.is_running);
-    const current_bot_profit = Number((summary_card as any)?.total_profit ?? (summary_card as any)?.profit ?? 0);
-    const current_bot_runs = Number((summary_card as any)?.total_runs ?? 0);
+
+    const stats = (transactions as any)?.statistics || {};
+    const is_bot_running = Boolean(
+        (run_panel as any)?.is_running ||
+        (run_panel as any)?.is_stop_button_visible ||
+        document.getElementById('db-animation__stop-button') !== null
+    );
+    const current_bot_profit = Number(
+        stats.total_profit ?? (summary_card as any)?.total_profit ?? (summary_card as any)?.profit ?? 0
+    );
+    const current_bot_runs = Number(
+        stats.total_runs ?? (transactions as any)?.transactions?.length ?? (summary_card as any)?.total_runs ?? 0
+    );
 
     React.useEffect(() => {
-        if (!active_free_bot_id) {
+        const Blockly = (window as any).Blockly;
+        const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
+        const hasSniperLoaded = Boolean(
+            active_free_bot_id ||
+            ws?.getAllBlocks?.(false)?.some((b: any) => b?.id === 'trade_def_sniper')
+        );
+
+        if (!hasSniperLoaded) {
             free_bot_alert_fired.current = false;
             prev_bot_runs.current = 0;
             prev_bot_running.current = is_bot_running;
@@ -607,10 +624,9 @@ const AppWrapper = observer(() => {
 
         const justStarted = !prev_bot_running.current && is_bot_running;
         const justStopped = prev_bot_running.current && !is_bot_running;
-        const isNewRunTick = current_bot_runs > prev_bot_runs.current;
         prev_bot_running.current = is_bot_running;
 
-        if (justStarted || (current_bot_runs === 1 && prev_bot_runs.current === 0)) {
+        if (justStarted || current_bot_runs === 0) {
             free_bot_alert_fired.current = false;
         }
         prev_bot_runs.current = current_bot_runs;
@@ -620,23 +636,43 @@ const AppWrapper = observer(() => {
 
         if (free_bot_alert_fired.current || current_bot_runs === 0) return;
 
-        if (isNewRunTick && current_bot_profit >= takeProfitTarget) {
+        if (current_bot_profit >= takeProfitTarget) {
             free_bot_alert_fired.current = true;
-            stopBot?.();
+            if (is_bot_running) stopBot?.();
             AudioAlerts.showModal('PROFIT', current_bot_profit, takeProfitTarget, current_bot_runs);
-        } else if (isNewRunTick && current_bot_profit <= -stopLossLimit) {
-            free_bot_alert_fired.current = true;
-            stopBot?.();
-            AudioAlerts.showModal('LOSS', current_bot_profit, stopLossLimit, current_bot_runs);
-        } else if (justStopped) {
-            free_bot_alert_fired.current = true;
-            if (current_bot_profit >= 0) {
-                AudioAlerts.showModal('PROFIT', current_bot_profit, takeProfitTarget, current_bot_runs);
-            } else {
-                AudioAlerts.showModal('LOSS', current_bot_profit, stopLossLimit, current_bot_runs);
-            }
+            return;
         }
-    }, [active_free_bot_id, is_bot_running, current_bot_profit, current_bot_runs, stopBot]);
+
+        if (current_bot_profit <= -stopLossLimit) {
+            free_bot_alert_fired.current = true;
+            if (is_bot_running) stopBot?.();
+            AudioAlerts.showModal('LOSS', current_bot_profit, stopLossLimit, current_bot_runs);
+            return;
+        }
+
+        if (justStopped) {
+            const timer = setTimeout(() => {
+                if (free_bot_alert_fired.current) return;
+                const latestStats = (transactions as any)?.statistics || {};
+                const finalProfit = Number(
+                    latestStats.total_profit ?? (summary_card as any)?.total_profit ?? current_bot_profit
+                );
+                const finalRuns = Number(
+                    latestStats.total_runs ?? (transactions as any)?.transactions?.length ?? current_bot_runs
+                );
+                if (finalRuns === 0) return;
+
+                free_bot_alert_fired.current = true;
+                if (finalProfit >= 0) {
+                    AudioAlerts.showModal('PROFIT', finalProfit, takeProfitTarget, finalRuns);
+                } else {
+                    AudioAlerts.showModal('LOSS', finalProfit, stopLossLimit, finalRuns);
+                }
+            }, 350);
+
+            return () => clearTimeout(timer);
+        }
+    }, [active_free_bot_id, is_bot_running, current_bot_profit, current_bot_runs, stopBot, transactions, summary_card]);
 
     const [working_strategies] = useState<TFreeBotStrategy[]>([
         {
