@@ -50,13 +50,13 @@ export class ScannerLogic {
     // COOLDOWN STATE
     // ==========================================
     private consecutiveLosses: number = 0;
-    private readonly MAX_CONSECUTIVE_LOSSES = 3;
+    private readonly MAX_CONSECUTIVE_LOSSES = 2;
     private cooldownTicksRemaining: number = 0;
     private readonly COOLDOWN_DURATION_TICKS = 15;
 
     constructor() {
         console.log(
-            `[AI Scanner]: Technical Indicator Engine (RSI, EMA, Bollinger %B) active across ${ScannerLogic.SCANNER_MARKETS.length} Volatility Indices.`
+            `[AI Scanner]: Technical Indicator Engine (RSI, EMA, Bollinger %B + Exhaustion Filter) active across ${ScannerLogic.SCANNER_MARKETS.length} Volatility Indices.`
         );
     }
 
@@ -177,44 +177,68 @@ export class ScannerLogic {
 
         const prices = this.priceBuffers[symbol];
 
-        // Default neutral scores while buffer warms up
+        // Default neutral scores while full 20-tick indicator window warms up
         let bullishScore = 50;
         let bearishScore = 50;
+        let hasValidBullMomentum = false;
+        let hasValidBearMomentum = false;
 
-        if (prices.length >= 10) {
+        if (prices.length >= 20) {
             const currentEMA = this.calculateEMA(prices, 10);
+            const prevEMA = this.calculateEMA(prices.slice(0, -1), 10);
             const currentRSI = this.calculateRSI(prices, 14);
             const percentB = this.calculateBollingerBandsPercentB(prices, 20);
 
             const latestPrice = prices[prices.length - 1];
-            const isAboveEMA = latestPrice >= currentEMA;
+            const prevPrice = prices[prices.length - 2];
+
+            const isAboveEMA = latestPrice > currentEMA && currentEMA > prevEMA;
+            const isBelowEMA = latestPrice < currentEMA && currentEMA < prevEMA;
 
             // Indicator weight blending
             const rsiFactor = (currentRSI - 50) * 0.5;   // RSI deviation from 50
             const bBandsFactor = (percentB - 0.5) * 35;  // Bollinger %B position
-            const emaBonus = isAboveEMA ? 8 : -8;        // Trend filter bonus
+            const emaBonus = isAboveEMA ? 8 : isBelowEMA ? -8 : 0;
+
+            // Exhaustion penalty: avoid chasing overstretched tops/bottoms on 3-tick contracts
+            const bullExhausted = currentRSI > 78 || percentB > 1.08;
+            const bearExhausted = currentRSI < 22 || percentB < -0.08;
 
             const compositeScore = 50 + rsiFactor + bBandsFactor + emaBonus;
 
-            bullishScore = Math.min(94, Math.max(40, Math.round(compositeScore)));
-            bearishScore = Math.min(94, Math.max(40, Math.round(100 - compositeScore)));
+            let rawBull = Math.round(compositeScore);
+            let rawBear = Math.round(100 - compositeScore);
+
+            if (bullExhausted) rawBull -= 16;
+            if (bearExhausted) rawBear -= 16;
+
+            bullishScore = Math.min(94, Math.max(40, rawBull));
+            bearishScore = Math.min(94, Math.max(40, rawBear));
+
+            // Micro-slope check: require latest tick to step in the signal direction
+            hasValidBullMomentum = isAboveEMA && latestPrice > prevPrice && !bullExhausted;
+            hasValidBearMomentum = isBelowEMA && latestPrice < prevPrice && !bearExhausted;
         }
 
         // Update only strategies tied to the incoming tick's symbol
         let symbolTopScore = 0;
         let symbolTopId = '';
+        let symbolTopDirectionValid = false;
 
         this.strategies = this.strategies.map(strat => {
             if (strat.market !== symbol && strat.symbol !== symbol) {
                 return strat;
             }
 
-            const score = strat.direction === 'UP' ? bullishScore : bearishScore;
+            const isUp = strat.direction === 'UP';
+            const score = isUp ? bullishScore : bearishScore;
+            const dirValid = isUp ? hasValidBullMomentum : hasValidBearMomentum;
             const stratId = strat.id || strat.name;
 
             if (score > symbolTopScore) {
                 symbolTopScore = score;
                 symbolTopId = stratId;
+                symbolTopDirectionValid = dirValid;
             }
 
             return {
@@ -224,9 +248,9 @@ export class ScannerLogic {
             };
         });
 
-        // Per-symbol stabilization tracking
+        // Per-symbol stabilization tracking (requires score >= 82 + active directional tick step)
         const isStrongTrend = Math.abs(bullishScore - 50) > 20;
-        if (symbolTopScore >= 82 && isStrongTrend) {
+        if (symbolTopScore >= 82 && isStrongTrend && symbolTopDirectionValid) {
             this.consecutiveSweetSpotTicks[symbol] = (this.consecutiveSweetSpotTicks[symbol] || 0) + 1;
         } else {
             this.consecutiveSweetSpotTicks[symbol] = 0;
