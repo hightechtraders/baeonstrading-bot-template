@@ -792,10 +792,11 @@ const AppWrapper = observer(() => {
                 );
                 if (finalRuns === 0) return;
 
-                free_bot_alert_fired.current = true;
-                if (finalProfit >= 0) {
+                if (finalProfit >= takeProfitTarget) {
+                    free_bot_alert_fired.current = true;
                     AudioAlerts.showModal('PROFIT', finalProfit, takeProfitTarget, finalRuns);
-                } else {
+                } else if (finalProfit <= -stopLossLimit) {
+                    free_bot_alert_fired.current = true;
                     AudioAlerts.showModal('LOSS', finalProfit, stopLossLimit, finalRuns);
                 }
             }, 350);
