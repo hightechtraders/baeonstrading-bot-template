@@ -8,6 +8,10 @@ import { useScannerFeed } from './useScannerFeed';
 import { ScannerTickerBar } from './ScannerTickerBar';
 import './FloatingAI.css';
 
+const DEFAULT_STAKE = 1.0;
+const DEFAULT_STOP_LOSS = 5.0;
+const DEFAULT_TAKE_PROFIT = 3.5;
+
 export const FloatingAI: React.FC = () => {
   useScannerFeed();
 
@@ -371,15 +375,15 @@ export const FloatingAI: React.FC = () => {
     const finalStake =
       Number.isFinite(parsedStake) && parsedStake >= 0.35
         ? parsedStake
-        : strat.recommendedStake;
+        : DEFAULT_STAKE;
     const finalStopLoss =
       Number.isFinite(parsedStopLoss) && parsedStopLoss > 0
         ? parsedStopLoss
-        : strat.recommendedStopLoss;
+        : DEFAULT_STOP_LOSS;
     const finalTakeProfit =
       Number.isFinite(parsedTakeProfit) && parsedTakeProfit > 0
         ? parsedTakeProfit
-        : strat.recommendedTakeProfit;
+        : DEFAULT_TAKE_PROFIT;
 
     ScannerBridge.loadStrategyToWorkspace(strat, {
       symbol: strat.symbol || strat.market,
@@ -622,7 +626,7 @@ export const FloatingAI: React.FC = () => {
                       type="number"
                       step="0.01"
                       min="0.35"
-                      placeholder="1.00"
+                      placeholder={DEFAULT_STAKE.toFixed(2)}
                       value={customStake}
                       onChange={e => setCustomStake(e.target.value)}
                       style={{
@@ -657,7 +661,7 @@ export const FloatingAI: React.FC = () => {
                       type="number"
                       step="0.50"
                       min="0.35"
-                      placeholder="15.00"
+                      placeholder={DEFAULT_STOP_LOSS.toFixed(2)}
                       value={customStopLoss}
                       onChange={e => setCustomStopLoss(e.target.value)}
                       style={{
@@ -692,7 +696,7 @@ export const FloatingAI: React.FC = () => {
                       type="number"
                       step="0.50"
                       min="0.35"
-                      placeholder="10.00"
+                      placeholder={DEFAULT_TAKE_PROFIT.toFixed(2)}
                       value={customTakeProfit}
                       onChange={e => setCustomTakeProfit(e.target.value)}
                       style={{
