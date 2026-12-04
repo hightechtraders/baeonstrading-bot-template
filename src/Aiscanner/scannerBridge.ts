@@ -14,6 +14,8 @@ export interface AIScannerPayload {
   stopLoss?: number;
   takeProfit?: number;
   recoveryStep?: number;
+  maxRuns?: number;
+  maxWinStreak?: number;
 }
 
 export class ScannerBridge {
@@ -44,6 +46,13 @@ export class ScannerBridge {
 
   public static recordTradeOutcome(isWin: boolean) {
     ScannerBridge.scannerLogicInstance.recordTradeOutcome(isWin);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('ai-trade-outcome', {
+          detail: { isWin },
+        })
+      );
+    }
   }
 
   public static pushTick(assetName: string, quote: number, strategies?: any[]) {
@@ -135,12 +144,14 @@ export class ScannerBridge {
       symbol: strictDerivSymbol,
       stake: Number((options?.stake ?? strategy?.recommendedStake ?? strategy?.stake ?? 1.0).toFixed(2)),
       maxStake: Number((options?.maxStake ?? strategy?.recommendedMaxStake ?? strategy?.maxStake ?? 5.0).toFixed(2)),
-      duration: options?.duration || strategy?.duration || 5,
+      duration: options?.duration ?? strategy?.duration ?? 3,
       tradeType: strategyDirection,
       durationUnit: options?.durationUnit || 't',
       stopLoss: Number((options?.stopLoss ?? strategy?.recommendedStopLoss ?? strategy?.stopLoss ?? 5.0).toFixed(2)),
       takeProfit: Number((options?.takeProfit ?? strategy?.recommendedTakeProfit ?? strategy?.takeProfit ?? 3.5).toFixed(2)),
       recoveryStep: options?.recoveryStep || strategy?.recoveryStep || 3,
+      maxRuns: options?.maxRuns ?? 2,
+      maxWinStreak: options?.maxWinStreak ?? 2,
     };
 
     RiskManager.configure(payload.stopLoss, payload.takeProfit);
@@ -169,7 +180,6 @@ export class ScannerBridge {
             blocks.forEach((block: any) => {
               if (!block) return;
 
-              // 1. Force symbol field update
               if (typeof block.getField === 'function') {
                 const symbolField = block.getField('SYMBOL_LIST');
                 if (symbolField && symbolField.getValue() !== strictDerivSymbol) {
@@ -186,7 +196,6 @@ export class ScannerBridge {
                 }
               }
 
-              // 2. Force duration and duration unit updates on trade definition blocks
               if (
                 block.type === 'trade_definition' ||
                 block.type === 'trade_definition_duration' ||
@@ -215,7 +224,6 @@ export class ScannerBridge {
                 });
               }
 
-              // 3. Keep TYPE_LIST on 'both' for Martingale templates so Rise & Fall options remain valid
               if (block.type === 'trade_definition_contracttype') {
                 const typeField = block.getField('TYPE_LIST');
                 if (typeField && typeof typeField.setValue === 'function') {
