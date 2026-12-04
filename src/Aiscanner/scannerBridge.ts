@@ -6,6 +6,7 @@ import { ScannerLogic, DerivTickResponse } from './scannerLogic';
 
 export interface AIScannerPayload {
   stake: number;
+  maxStake?: number;
   duration: number;
   symbol: string;
   tradeType?: string;
@@ -132,12 +133,13 @@ export class ScannerBridge {
 
     const payload: AIScannerPayload = {
       symbol: strictDerivSymbol,
-      stake: options?.stake || strategy?.recommendedStake || strategy?.stake || 10,
+      stake: options?.stake ?? strategy?.recommendedStake ?? strategy?.stake ?? 1.0,
+      maxStake: options?.maxStake ?? strategy?.recommendedMaxStake ?? strategy?.maxStake ?? 5.0,
       duration: options?.duration || strategy?.duration || 5,
       tradeType: strategyDirection,
       durationUnit: options?.durationUnit || 't',
-      stopLoss: options?.stopLoss || strategy?.recommendedStopLoss || strategy?.stopLoss || 150,
-      takeProfit: options?.takeProfit || strategy?.recommendedTakeProfit || strategy?.takeProfit || 100,
+      stopLoss: options?.stopLoss ?? strategy?.recommendedStopLoss ?? strategy?.stopLoss ?? 5.0,
+      takeProfit: options?.takeProfit ?? strategy?.recommendedTakeProfit ?? strategy?.takeProfit ?? 3.5,
       recoveryStep: options?.recoveryStep || strategy?.recoveryStep || 3,
     };
 
@@ -287,6 +289,29 @@ export class ScannerBridge {
               }
             });
 
+            // Pass 3: Sync Stake, Max Stake, Stop Loss, and Take Profit Blockly variables
+            const updateNumericVar = (varNames: string[], newValue?: number) => {
+              if (newValue === undefined || !Number.isFinite(newValue) || newValue <= 0) return;
+              blocks.forEach((b: any) => {
+                if (b?.type !== 'variables_set') return;
+                const fieldVar = b.getField?.('VAR');
+                const name = String(fieldVar?.getText?.() || b.getFieldValue?.('VAR') || '').toLowerCase();
+                if (varNames.includes(name)) {
+                  const valBlock = b.getInputTargetBlock?.('VALUE');
+                  const numField = valBlock?.getField?.('NUM');
+                  if (numField && Number(numField.getValue()) !== newValue) {
+                    numField.setValue(String(newValue));
+                    updated = true;
+                  }
+                }
+              });
+            };
+
+            updateNumericVar(['stake', 'initial stake', 'initial_stake', 'amount'], payload.stake);
+            updateNumericVar(['max stake', 'maxstake', 'max_stake', 'maximum stake'], payload.maxStake);
+            updateNumericVar(['stop loss', 'stoploss', 'stop_loss', 'max loss', 'loss'], payload.stopLoss);
+            updateNumericVar(['take profit', 'takeprofit', 'take_profit', 'expected profit', 'profit'], payload.takeProfit);
+
             if (updated && typeof workspace.render === 'function') {
               workspace.render();
             }
@@ -308,6 +333,10 @@ export class ScannerBridge {
           quickStrategy.setValue('size', martingaleMultiplier);
           quickStrategy.setValue('recovery_step', recoveryStep);
 
+          if (payload.maxStake !== undefined) {
+            quickStrategy.setValue('max_stake', payload.maxStake);
+            quickStrategy.setValue('maxStake', payload.maxStake);
+          }
           if (payload.stopLoss !== undefined) {
             quickStrategy.setValue('loss', payload.stopLoss);
             quickStrategy.setValue('stop_loss', payload.stopLoss);
@@ -324,6 +353,7 @@ export class ScannerBridge {
           duration: payload.duration,
           stake: payload.stake,
           amount: payload.stake,
+          max_stake: payload.maxStake,
           tradetype: 'rise_fall',
           contract_type: storeContractType,
           type: storeType,
