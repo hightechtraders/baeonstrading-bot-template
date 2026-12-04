@@ -70,6 +70,10 @@ export const FloatingAI: React.FC = () => {
   const [isSweetSpot, setIsSweetSpot] = useState<boolean>(false);
   const [isScanningPhase, setIsScanningPhase] = useState<boolean>(true);
 
+  // Freeze card order when user hovers over the strategy list so buttons never shift under cursor
+  const [isListHovered, setIsListHovered] = useState<boolean>(false);
+  const frozenOrderRef = useRef<string[]>([]);
+
   // AI Scanner-Only Session Guard Refs (never applied to Free Bots / Manual Trader)
   const isAiScannerSessionRef = useRef<boolean>(false);
   const runsCountRef = useRef<number>(0);
@@ -104,6 +108,7 @@ export const FloatingAI: React.FC = () => {
   useEffect(() => {
     selectedMarketFilterRef.current = selectedMarketFilter;
     sweetSpotStreakRef.current = 0;
+    frozenOrderRef.current = [];
     setIsSignalLocked(false);
     setIsSweetSpot(false);
     setSignalBannerText(
@@ -387,7 +392,9 @@ export const FloatingAI: React.FC = () => {
       setIsSignalLocked(false);
       setIsSweetSpot(false);
       setIsScanningPhase(true);
+      setIsListHovered(false);
       sweetSpotStreakRef.current = 0;
+      frozenOrderRef.current = [];
       const activeFilter = selectedMarketFilterRef.current;
       setSignalBannerText(
         activeFilter === 'ALL'
@@ -429,7 +436,26 @@ export const FloatingAI: React.FC = () => {
           s => s.market === selectedMarketFilter || s.symbol === selectedMarketFilter
         );
 
-  const sortedStrategies = [...filteredStrategies].sort((a, b) => b.confidence - a.confidence);
+  // Keep order steady when user hovers over cards or when a signal is locked
+  const getStrategyKey = (s: Strategy, fallbackIdx = 0) =>
+    s.id || `${s.name}-${s.market}-${fallbackIdx}`;
+
+  const sortedStrategies = (() => {
+    const naturallySorted = [...filteredStrategies].sort((a, b) => b.confidence - a.confidence);
+    const shouldFreezeOrder = (isListHovered || isSignalLocked) && frozenOrderRef.current.length > 0;
+
+    if (!shouldFreezeOrder) {
+      frozenOrderRef.current = naturallySorted.map((s, i) => getStrategyKey(s, i));
+      return naturallySorted;
+    }
+
+    const orderMap = new Map(frozenOrderRef.current.map((id, index) => [id, index]));
+    return [...filteredStrategies].sort((a, b) => {
+      const idxA = orderMap.get(getStrategyKey(a)) ?? Number.MAX_SAFE_INTEGER;
+      const idxB = orderMap.get(getStrategyKey(b)) ?? Number.MAX_SAFE_INTEGER;
+      return idxA - idxB;
+    });
+  })();
 
   const handleRunBot = (strat: Strategy) => {
     if (runsCountRef.current >= MAX_RUNS) {
@@ -644,8 +670,22 @@ export const FloatingAI: React.FC = () => {
       </div>
 
       {isOpen && (
-        <div className="ai-modal-backdrop" onClick={() => setIsOpen(false)}>
-          <div className="ai-modal-content" onClick={e => e.stopPropagation()}>
+        <div
+          className="ai-modal-backdrop"
+          style={{
+            alignItems: 'flex-start',
+            paddingTop: '28px',
+          }}
+          onClick={() => setIsOpen(false)}
+        >
+          <div
+            className="ai-modal-content"
+            style={{
+              marginTop: 0,
+              overflowAnchor: 'none',
+            }}
+            onClick={e => e.stopPropagation()}
+          >
             <div className="ai-modal-header">
               <h2>
                 {selectedMarketFilter === 'ALL'
@@ -659,11 +699,22 @@ export const FloatingAI: React.FC = () => {
 
             <ScannerTickerBar selectedMarket={selectedMarketFilter} />
 
+            {/* Fixed-height banner prevents vertical layout shift when signal text wraps */}
             <div
               id="ai-signal-banner"
               className={`signal-banner ${
                 isSignalLocked ? 'locked' : isSweetSpot ? 'sweet-spot' : ''
               }`}
+              style={{
+                height: '46px',
+                minHeight: '46px',
+                maxHeight: '46px',
+                display: 'flex',
+                alignItems: 'center',
+                overflow: 'hidden',
+                boxSizing: 'border-box',
+                lineHeight: 1.25,
+              }}
             >
               {signalBannerText}
             </div>
@@ -682,7 +733,10 @@ export const FloatingAI: React.FC = () => {
               </div>
             ) : (
               <>
-                <p className="scanner-instruction">
+                <p
+                  className="scanner-instruction"
+                  style={{ minHeight: '34px', margin: '0 0 8px 0' }}
+                >
                   {selectedMarketFilter === 'ALL'
                     ? 'Live directional alpha strategies ranked across all active Volatility indices. Click to load and execute.'
                     : `Dedicated directional alpha strategies locked to ${selectedMarketFilter}. Click to load and execute.`}
@@ -826,9 +880,13 @@ export const FloatingAI: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="strategy-list">
+                <div
+                  className="strategy-list"
+                  onMouseEnter={() => setIsListHovered(true)}
+                  onMouseLeave={() => setIsListHovered(false)}
+                >
                   {sortedStrategies.map((strat, idx) => {
-                    const key = strat.id || `${strat.name}-${strat.market}-${idx}`;
+                    const key = getStrategyKey(strat, idx);
                     const isDominant = idx === 0;
 
                     return (
