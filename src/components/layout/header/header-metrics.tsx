@@ -50,15 +50,25 @@ export const HeaderMetrics = observer(() => {
 
         window.addEventListener('deriv_pnl_update', handlePnlUpdate);
 
-        // Sync immediately on mount in case api_base already restored session trades
-        const initialPnl = Number(api_base?.session_pnl || 0);
-        const initialCurrency = api_base?.session_currency || 'USD';
-        setLivePnl(`${initialPnl >= 0 ? '+' : ''}${initialPnl.toFixed(2)} ${initialCurrency}`);
+        // Reset session P&L on fresh mount / page refresh so it always starts at +0.00
+        const currency = client?.currency || api_base?.session_currency || 'USD';
+        if (client) {
+            if ('today_pnl' in client) {
+                (client as any).today_pnl = '';
+            }
+            if (client.status && 'today_pnl' in client.status) {
+                (client.status as any).today_pnl = '';
+            }
+        }
+        try {
+            api_base?.resetSessionPnl?.(currency);
+        } catch {}
+        setLivePnl(`+0.00 ${currency}`);
 
         return () => {
             window.removeEventListener('deriv_pnl_update', handlePnlUpdate);
         };
-    }, []);
+    }, [client]);
 
     // Fall back to client store status if available, otherwise use live websocket P&L
     const todayPnl = client?.status?.today_pnl || client?.today_pnl || livePnl;
@@ -67,7 +77,16 @@ export const HeaderMetrics = observer(() => {
 
     const handleResetPnl = () => {
         const currency = client?.currency || api_base.session_currency || 'USD';
+        if (client) {
+            if ('today_pnl' in client) {
+                (client as any).today_pnl = '';
+            }
+            if (client.status && 'today_pnl' in client.status) {
+                (client.status as any).today_pnl = '';
+            }
+        }
         api_base.resetSessionPnl(currency);
+        setLivePnl(`+0.00 ${currency}`);
     };
 
     return (
