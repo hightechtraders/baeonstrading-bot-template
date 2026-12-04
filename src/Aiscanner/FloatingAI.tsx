@@ -11,6 +11,9 @@ import './FloatingAI.css';
 const DEFAULT_STAKE = 1.0;
 const DEFAULT_STOP_LOSS = 5.0;
 const DEFAULT_TAKE_PROFIT = 3.5;
+const DEFAULT_TICKS = 3;
+const MAX_RUNS = 2;
+const MAX_WIN_STREAK = 2;
 
 export const FloatingAI: React.FC = () => {
   useScannerFeed();
@@ -67,6 +70,10 @@ export const FloatingAI: React.FC = () => {
   const [isSweetSpot, setIsSweetSpot] = useState<boolean>(false);
   const [isScanningPhase, setIsScanningPhase] = useState<boolean>(true);
 
+  // Session Guard Refs (Max Runs & Max Winning Streak)
+  const runsCountRef = useRef<number>(0);
+  const winStreakRef = useRef<number>(0);
+
   // Physics & Drag Refs
   const orbRef = useRef<HTMLDivElement>(null);
   const posRef = useRef<{ x: number; y: number }>({
@@ -104,6 +111,41 @@ export const FloatingAI: React.FC = () => {
         : `✅ ${selectedMarketFilter} Dedicated Scan Active`
     );
   }, [selectedMarketFilter]);
+
+  const stopBotNow = useCallback((reason: string) => {
+    const rootStore = (window as any).derivBotAppStore;
+    if (typeof rootStore?.run_panel?.onStopButtonClick === 'function') {
+      try {
+        rootStore.run_panel.onStopButtonClick();
+      } catch {}
+    }
+
+    const stopBtn = document.getElementById('db-animation__stop-button') as HTMLElement | null;
+    if (stopBtn) {
+      stopBtn.click();
+    }
+
+    setSignalBannerText(reason);
+  }, []);
+
+  useEffect(() => {
+    const handleOutcome = (e: CustomEvent) => {
+      const isWin = Boolean(e.detail?.isWin);
+      if (isWin) {
+        winStreakRef.current += 1;
+        if (winStreakRef.current >= MAX_WIN_STREAK) {
+          stopBotNow(`🛑 Max Winning Streak (${MAX_WIN_STREAK}) reached — Bot stopped.`);
+        }
+      } else {
+        winStreakRef.current = 0;
+      }
+    };
+
+    window.addEventListener('ai-trade-outcome', handleOutcome as EventListener);
+    return () => {
+      window.removeEventListener('ai-trade-outcome', handleOutcome as EventListener);
+    };
+  }, [stopBotNow]);
 
   // Initialize position on mount
   useEffect(() => {
@@ -368,6 +410,18 @@ export const FloatingAI: React.FC = () => {
   const sortedStrategies = [...filteredStrategies].sort((a, b) => b.confidence - a.confidence);
 
   const handleRunBot = (strat: Strategy) => {
+    if (runsCountRef.current >= MAX_RUNS) {
+      stopBotNow(`🛑 Max Runs (${MAX_RUNS}) reached — Reload or reopen scanner for a new session.`);
+      return;
+    }
+
+    if (winStreakRef.current >= MAX_WIN_STREAK) {
+      stopBotNow(`🛑 Max Winning Streak (${MAX_WIN_STREAK}) reached — Bot stopped.`);
+      return;
+    }
+
+    runsCountRef.current += 1;
+
     const parsedStake = parseFloat(customStake);
     const parsedStopLoss = parseFloat(customStopLoss);
     const parsedTakeProfit = parseFloat(customTakeProfit);
@@ -388,6 +442,9 @@ export const FloatingAI: React.FC = () => {
     ScannerBridge.loadStrategyToWorkspace(strat, {
       symbol: strat.symbol || strat.market,
       contractType: strat.contractType || strat.direction,
+      duration: DEFAULT_TICKS,
+      maxRuns: MAX_RUNS,
+      maxWinStreak: MAX_WIN_STREAK,
       stake: finalStake,
       maxStake: strat.recommendedMaxStake ?? 5.0,
       stopLoss: finalStopLoss,
