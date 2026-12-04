@@ -412,8 +412,8 @@ export const FloatingAI: React.FC = () => {
       const idBtn = document.getElementById('db-animation__run-button') as HTMLButtonElement | null;
       const isBtnReady = idBtn && !idBtn.disabled && !idBtn.classList.contains('dc-btn--disabled');
 
-      // Wait at least 500ms so quickStrategy + Pass 1-3 finish mutating blocks before starting
-      if (attempts >= 3 && !isBlocklyBusy) {
+      // Wait ~1s so quickStrategy + Pass 1-3 finish mutating blocks before starting
+      if (attempts >= 5 && !isBlocklyBusy) {
         if (isBtnReady) {
           idBtn.click();
           return;
