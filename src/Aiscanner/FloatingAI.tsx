@@ -70,7 +70,8 @@ export const FloatingAI: React.FC = () => {
   const [isSweetSpot, setIsSweetSpot] = useState<boolean>(false);
   const [isScanningPhase, setIsScanningPhase] = useState<boolean>(true);
 
-  // Session Guard Refs (Max Runs & Max Winning Streak)
+  // AI Scanner-Only Session Guard Refs (never applied to Free Bots / Manual Trader)
+  const isAiScannerSessionRef = useRef<boolean>(false);
   const runsCountRef = useRef<number>(0);
   const winStreakRef = useRef<number>(0);
 
@@ -112,7 +113,9 @@ export const FloatingAI: React.FC = () => {
     );
   }, [selectedMarketFilter]);
 
-  const stopBotNow = useCallback((reason: string) => {
+  const stopAiScannerBotNow = useCallback((reason: string) => {
+    if (!isAiScannerSessionRef.current) return;
+
     const rootStore = (window as any).derivBotAppStore;
     if (typeof rootStore?.run_panel?.onStopButtonClick === 'function') {
       try {
@@ -125,16 +128,35 @@ export const FloatingAI: React.FC = () => {
       stopBtn.click();
     }
 
+    isAiScannerSessionRef.current = false;
     setSignalBannerText(reason);
+  }, []);
+
+  // Release AI Scanner guard if the user switches tabs/routes (e.g. to Free Bots or Manual Trader)
+  useEffect(() => {
+    const releaseAiGuard = () => {
+      isAiScannerSessionRef.current = false;
+      winStreakRef.current = 0;
+    };
+
+    window.addEventListener('hashchange', releaseAiGuard);
+    window.addEventListener('popstate', releaseAiGuard);
+    return () => {
+      window.removeEventListener('hashchange', releaseAiGuard);
+      window.removeEventListener('popstate', releaseAiGuard);
+    };
   }, []);
 
   useEffect(() => {
     const handleOutcome = (e: CustomEvent) => {
+      // Only enforce AI Scanner win streak limits during an active AI Scanner session
+      if (!isAiScannerSessionRef.current) return;
+
       const isWin = Boolean(e.detail?.isWin);
       if (isWin) {
         winStreakRef.current += 1;
         if (winStreakRef.current >= MAX_WIN_STREAK) {
-          stopBotNow(`🛑 Max Winning Streak (${MAX_WIN_STREAK}) reached — Bot stopped.`);
+          stopAiScannerBotNow(`🛑 AI Scanner Max Winning Streak (${MAX_WIN_STREAK}) reached — Bot stopped.`);
         }
       } else {
         winStreakRef.current = 0;
@@ -145,7 +167,7 @@ export const FloatingAI: React.FC = () => {
     return () => {
       window.removeEventListener('ai-trade-outcome', handleOutcome as EventListener);
     };
-  }, [stopBotNow]);
+  }, [stopAiScannerBotNow]);
 
   // Initialize position on mount
   useEffect(() => {
@@ -411,15 +433,16 @@ export const FloatingAI: React.FC = () => {
 
   const handleRunBot = (strat: Strategy) => {
     if (runsCountRef.current >= MAX_RUNS) {
-      stopBotNow(`🛑 Max Runs (${MAX_RUNS}) reached — Reload or reopen scanner for a new session.`);
+      setSignalBannerText(`🛑 AI Scanner Max Runs (${MAX_RUNS}) reached — Reopen scanner for a new session.`);
       return;
     }
 
     if (winStreakRef.current >= MAX_WIN_STREAK) {
-      stopBotNow(`🛑 Max Winning Streak (${MAX_WIN_STREAK}) reached — Bot stopped.`);
+      setSignalBannerText(`🛑 AI Scanner Max Winning Streak (${MAX_WIN_STREAK}) reached.`);
       return;
     }
 
+    isAiScannerSessionRef.current = true;
     runsCountRef.current += 1;
 
     const parsedStake = parseFloat(customStake);
