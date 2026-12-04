@@ -15,6 +15,47 @@ export const FloatingAI: React.FC = () => {
   const [strategies, setStrategies] = useState<Strategy[]>(INITIAL_STRATEGIES);
   const [selectedMarketFilter, setSelectedMarketFilter] = useState<string>('ALL');
 
+  // Persistent Risk Inputs (Stake, Stop Loss, Take Profit)
+  const [customStake, setCustomStake] = useState<string>(() => {
+    try {
+      return localStorage.getItem('traderscore_ai_stake') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [customStopLoss, setCustomStopLoss] = useState<string>(() => {
+    try {
+      return localStorage.getItem('traderscore_ai_sl') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [customTakeProfit, setCustomTakeProfit] = useState<string>(() => {
+    try {
+      return localStorage.getItem('traderscore_ai_tp') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('traderscore_ai_stake', customStake);
+    } catch {}
+  }, [customStake]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('traderscore_ai_sl', customStopLoss);
+    } catch {}
+  }, [customStopLoss]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('traderscore_ai_tp', customTakeProfit);
+    } catch {}
+  }, [customTakeProfit]);
+
   const [signalBannerText, setSignalBannerText] = useState<string>(
     '🔍 Listening for Live Multi-Volatility Ticks...'
   );
@@ -323,9 +364,33 @@ export const FloatingAI: React.FC = () => {
   const sortedStrategies = [...filteredStrategies].sort((a, b) => b.confidence - a.confidence);
 
   const handleRunBot = (strat: Strategy) => {
-    ScannerBridge.loadStrategyToWorkspace(strat);
+    const parsedStake = parseFloat(customStake);
+    const parsedStopLoss = parseFloat(customStopLoss);
+    const parsedTakeProfit = parseFloat(customTakeProfit);
+
+    const finalStake =
+      Number.isFinite(parsedStake) && parsedStake >= 0.35
+        ? parsedStake
+        : strat.recommendedStake;
+    const finalStopLoss =
+      Number.isFinite(parsedStopLoss) && parsedStopLoss > 0
+        ? parsedStopLoss
+        : strat.recommendedStopLoss;
+    const finalTakeProfit =
+      Number.isFinite(parsedTakeProfit) && parsedTakeProfit > 0
+        ? parsedTakeProfit
+        : strat.recommendedTakeProfit;
+
+    ScannerBridge.loadStrategyToWorkspace(strat, {
+      symbol: strat.symbol || strat.market,
+      contractType: strat.contractType || strat.direction,
+      stake: finalStake,
+      stopLoss: finalStopLoss,
+      takeProfit: finalTakeProfit,
+    });
     setIsOpen(false);
 
+    // Wait briefly so quickStrategy.createStrategy & applyBlockMutations finish injecting stake/SL/TP before firing Run
     setTimeout(() => {
       const idBtn = document.getElementById('db-animation__run-button');
       if (idBtn instanceof HTMLElement) {
@@ -338,7 +403,7 @@ export const FloatingAI: React.FC = () => {
       if (targetRunBtn instanceof HTMLElement) {
         targetRunBtn.click();
       }
-    }, 150);
+    }, 650);
   };
 
   return (
@@ -524,6 +589,125 @@ export const FloatingAI: React.FC = () => {
                       </button>
                     );
                   })}
+                </div>
+
+                {/* Custom Stake, Stop Loss & Take Profit Controls */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: '10px',
+                    margin: '10px 0 14px 0',
+                    padding: '10px 12px',
+                    background: '#0b0f19',
+                    border: '1px solid rgba(16, 185, 129, 0.28)',
+                    borderRadius: '10px',
+                  }}
+                >
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '10px',
+                        fontWeight: 700,
+                        letterSpacing: '0.6px',
+                        textTransform: 'uppercase',
+                        color: '#8b95a5',
+                        marginBottom: '4px',
+                      }}
+                    >
+                      Stake ($)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.35"
+                      placeholder="1.00"
+                      value={customStake}
+                      onChange={e => setCustomStake(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '7px 9px',
+                        background: '#030712',
+                        border: '1px solid rgba(0, 240, 255, 0.35)',
+                        borderRadius: '6px',
+                        color: '#ffffff',
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '10px',
+                        fontWeight: 700,
+                        letterSpacing: '0.6px',
+                        textTransform: 'uppercase',
+                        color: '#8b95a5',
+                        marginBottom: '4px',
+                      }}
+                    >
+                      Stop Loss ($)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.50"
+                      min="0.35"
+                      placeholder="15.00"
+                      value={customStopLoss}
+                      onChange={e => setCustomStopLoss(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '7px 9px',
+                        background: '#030712',
+                        border: '1px solid rgba(255, 74, 98, 0.45)',
+                        borderRadius: '6px',
+                        color: '#ff4a62',
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '10px',
+                        fontWeight: 700,
+                        letterSpacing: '0.6px',
+                        textTransform: 'uppercase',
+                        color: '#8b95a5',
+                        marginBottom: '4px',
+                      }}
+                    >
+                      Take Profit ($)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.50"
+                      min="0.35"
+                      placeholder="10.00"
+                      value={customTakeProfit}
+                      onChange={e => setCustomTakeProfit(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '7px 9px',
+                        background: '#030712',
+                        border: '1px solid rgba(16, 185, 129, 0.45)',
+                        borderRadius: '6px',
+                        color: '#10b981',
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                  </div>
                 </div>
 
                 <div className="strategy-list">
