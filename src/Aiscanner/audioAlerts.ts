@@ -40,7 +40,7 @@ export class AudioAlerts {
   }
 
   public static showModal(type: 'PROFIT' | 'LOSS', balance: number, limit: number, activeRunsCount: number | string): void {
-    const existingModal = document.getElementById('treda-circuit-breaker-modal');
+    const existingModal = document.getElementById('traderscore-circuit-breaker-modal');
     if (existingModal) existingModal.remove();
 
     const isProfit = type === 'PROFIT';
@@ -50,7 +50,7 @@ export class AudioAlerts {
     this.playChime(isProfit ? 'SUCCESS_RISE' : 'ALERT_ECHO');
 
     const backdrop = document.createElement('div');
-    backdrop.id = 'treda-circuit-breaker-modal';
+    backdrop.id = 'traderscore-circuit-breaker-modal';
     Object.assign(backdrop.style, {
       position: 'fixed', top: '0', left: '0', width: '100vw', height: '100vh',
       backgroundColor: 'rgba(5, 7, 13, 0.85)', backdropFilter: 'blur(6px)',
@@ -68,7 +68,7 @@ export class AudioAlerts {
 
     card.innerHTML = `
       <div style="color: #6c718c; font-size: 10px; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 6px;">
-        🌐 tredascore.pro says:
+        🌐 traderscore.pro says:
       </div>
       <div style="font-size: 32px; margin-bottom: 12px;">${isProfit ? '🏆' : '🛑'}</div>
       <h2 style="color: #ffffff; font-size: 18px; font-weight: 800; margin: 0 0 4px 0; text-transform: uppercase;">
