@@ -127,7 +127,8 @@ export class ScannerBridge {
 
     const rawMarket = options?.symbol || strategy?.market || strategy?.symbol || 'R_10';
     const strictDerivSymbol = ScannerBridge.translateSymbol(rawMarket);
-    const strategyDirection = options?.contractType || strategy?.direction || strategy?.tradeType || 'rise';
+    const strategyDirection =
+      options?.contractType || strategy?.contractType || strategy?.direction || strategy?.tradeType || 'rise';
 
     const payload: AIScannerPayload = {
       symbol: strictDerivSymbol,
@@ -135,8 +136,8 @@ export class ScannerBridge {
       duration: options?.duration || strategy?.duration || 5,
       tradeType: strategyDirection,
       durationUnit: options?.durationUnit || 't',
-      stopLoss: options?.stopLoss || strategy?.stopLoss || 150,
-      takeProfit: options?.takeProfit || strategy?.takeProfit || 100,
+      stopLoss: options?.stopLoss || strategy?.recommendedStopLoss || strategy?.stopLoss || 150,
+      takeProfit: options?.takeProfit || strategy?.recommendedTakeProfit || strategy?.takeProfit || 100,
       recoveryStep: options?.recoveryStep || strategy?.recoveryStep || 3,
     };
 
@@ -162,6 +163,8 @@ export class ScannerBridge {
           if (Array.isArray(blocks)) {
             let updated = false;
 
+            // Pass 1: Update Market, Duration, and Trade Definition Contract Type (TYPE_LIST) first
+            // so Deriv's dynamic dropdown generators populate valid options for the purchase block.
             blocks.forEach((block: any) => {
               if (!block) return;
 
@@ -211,7 +214,33 @@ export class ScannerBridge {
                 });
               }
 
-              // 3. Force contract type / purchase block updates
+              // 3. Force Trade Parameters -> Contract Type (TYPE_LIST) from 'both' to 'CALL' or 'PUT'
+              if (block.type === 'trade_definition_contracttype') {
+                const typeField = block.getField('TYPE_LIST');
+                if (typeField && typeof typeField.setValue === 'function') {
+                  const options = typeof typeField.getOptions === 'function' ? typeField.getOptions() : [];
+                  const targetMatch = options.find((opt: any) => {
+                    const label = String(opt[0] || '').toLowerCase();
+                    const val = String(opt[1] || '').toLowerCase();
+                    if (isFall) {
+                      return label.includes('fall') || label.includes('put') || val === 'put' || val === 'fall';
+                    }
+                    return label.includes('rise') || label.includes('call') || val === 'call' || val === 'rise';
+                  });
+
+                  const desiredType = targetMatch ? targetMatch[1] : storeContractType;
+                  if (typeField.getValue() !== desiredType) {
+                    typeField.setValue(desiredType);
+                    updated = true;
+                  }
+                }
+              }
+            });
+
+            // Pass 2: Force Purchase block (PURCHASE_LIST) to match Rise ('CALL') or Fall ('PUT')
+            blocks.forEach((block: any) => {
+              if (!block) return;
+
               if (
                 block.type === 'purchase' ||
                 block.type?.includes('purchase') ||
@@ -247,10 +276,7 @@ export class ScannerBridge {
                       }
                     });
 
-                    let desiredVal = targetMatch ? targetMatch[1] : null;
-                    if (!desiredVal) {
-                      desiredVal = isFall ? 'put' : 'call';
-                    }
+                    const desiredVal = targetMatch ? targetMatch[1] : storeContractType;
 
                     if (field.getValue() !== desiredVal) {
                       field.setValue(desiredVal);
