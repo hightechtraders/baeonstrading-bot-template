@@ -100,30 +100,15 @@ class APIBase {
         this.settled_contract_ids.clear();
         this.session_pnl = 0;
 
-        if (!loginid) {
-            this.emitPnlUpdate(0, currency, true);
-            return;
-        }
-
-        try {
-            const raw = sessionStorage.getItem(this.getSessionStorageKey(loginid));
-            if (raw) {
-                const parsed: SettledTradeRecord[] = JSON.parse(raw);
-                if (Array.isArray(parsed)) {
-                    this.session_trades = parsed;
-                    parsed.forEach(trade => {
-                        if (trade.contract_id) {
-                            this.settled_contract_ids.add(Number(trade.contract_id));
-                        }
-                        this.session_pnl += Number(trade.profit || 0);
-                    });
-                }
+        if (loginid) {
+            try {
+                sessionStorage.removeItem(this.getSessionStorageKey(loginid));
+            } catch {
+                // Ignore storage errors
             }
-        } catch (error) {
-            console.warn('[APIBase] Failed to restore session trades:', error);
         }
 
-        this.emitPnlUpdate(this.session_pnl, currency, true);
+        this.emitPnlUpdate(0, currency, true);
     }
 
     private saveSessionPnl(loginid: string) {
