@@ -1,7 +1,7 @@
 /* ========================================== */
 /* FILE: src/Aiscanner/FloatingAI.css         */
 /* ========================================== */
- 
+
 .floating-ai-container {
   display: contents;
 }
@@ -93,7 +93,7 @@
   100% { transform: scale(2.2); opacity: 0; }
 }
 
-/* 🪟 Institutional Transparent Modal Backdrop */
+/* 🪟 Institutional Transparent Modal Backdrop (Top-anchored so modal never shifts vertically) */
 .ai-modal-backdrop {
   position: fixed;
   top: 0;
@@ -104,8 +104,10 @@
   backdrop-filter: none !important;
   pointer-events: none !important;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
+  padding-top: 28px;
+  box-sizing: border-box;
   z-index: 10000;
   animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -125,6 +127,7 @@
   color: #f1f5f9;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7), 0 0 0 1.2px rgba(0, 168, 107, 0.4);
   overflow-y: auto;
+  overflow-anchor: none;
   pointer-events: auto !important;
   animation: scaleUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -173,12 +176,22 @@
   border-color: rgba(255, 255, 255, 0.2);
 }
 
+/* Fixed-height signal banner so wrapping text never shifts cards below */
 .signal-banner {
   background: #131b2e;
   border: 1px solid rgba(59, 130, 246, 0.2);
   border-radius: 8px;
-  padding: 9px 13px;
+  padding: 6px 13px;
   margin-bottom: 13px;
+  height: 46px;
+  min-height: 46px;
+  max-height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-sizing: border-box;
+  line-height: 1.25;
   color: #93c5fd;
   font-size: 10px;
   font-weight: 600;
@@ -204,7 +217,8 @@
 .scanner-instruction {
   font-size: 10px;
   color: #94a3b8;
-  margin-bottom: 11px;
+  min-height: 30px;
+  margin: 0 0 11px 0;
   font-weight: 500;
 }
 
@@ -244,7 +258,6 @@
   border-color: rgba(52, 211, 153, 0.5);
   background: linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(11, 15, 25, 0.95) 100%);
   color: #ffffff;
-  transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
@@ -291,6 +304,7 @@
   gap: 10px;
   max-height: 58vh;
   overflow-y: auto;
+  overflow-anchor: none;
   padding-right: 2px;
 }
 
@@ -311,13 +325,12 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .strategy-card:hover {
   background: rgba(255, 255, 255, 0.035);
   border-color: rgba(255, 255, 255, 0.12);
-  transform: translateY(-2px);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
 }
 
@@ -445,7 +458,7 @@
   padding-left: 38px;
 }
 
-/* 🟢 Manual Action Button */
+/* 🟢 Manual Action Button (Steady position on hover) */
 .run-manual-btn {
   width: 100%;
   padding: 9px;
@@ -458,14 +471,13 @@
   font-size: 10px;
   letter-spacing: 0.3px;
   box-shadow: 0 3px 10px rgba(16, 185, 129, 0.3);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background 0.2s ease, box-shadow 0.2s ease;
   margin-top: 3px;
 }
 
 .run-manual-btn:hover {
   background: linear-gradient(135deg, #34d399 0%, #10b981 100%);
   box-shadow: 0 5px 14px rgba(16, 185, 129, 0.4);
-  transform: translateY(-1px);
 }
 
 .scanner-ticker-bar {
