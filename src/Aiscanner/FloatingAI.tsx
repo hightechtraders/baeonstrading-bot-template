@@ -389,25 +389,57 @@ export const FloatingAI: React.FC = () => {
       symbol: strat.symbol || strat.market,
       contractType: strat.contractType || strat.direction,
       stake: finalStake,
+      maxStake: strat.recommendedMaxStake ?? 5.0,
       stopLoss: finalStopLoss,
       takeProfit: finalTakeProfit,
     });
     setIsOpen(false);
 
-    // Wait briefly so quickStrategy.createStrategy & applyBlockMutations finish injecting stake/SL/TP before firing Run
-    setTimeout(() => {
-      const idBtn = document.getElementById('db-animation__run-button');
-      if (idBtn instanceof HTMLElement) {
-        idBtn.click();
-        return;
+    // Poll until Blockly finishes loading & Run button is ready, then trigger immediately
+    let attempts = 0;
+    const maxAttempts = 20; // up to ~4 seconds max
+
+    const triggerRunWhenReady = () => {
+      attempts += 1;
+      const rootStore = (window as any).derivBotAppStore;
+      const isAlreadyRunning = Boolean(
+        rootStore?.run_panel?.is_running ||
+        document.getElementById('db-animation__stop-button')
+      );
+      if (isAlreadyRunning) return;
+
+      const isBlocklyBusy = Boolean(rootStore?.blockly_store?.is_loading);
+      const idBtn = document.getElementById('db-animation__run-button') as HTMLButtonElement | null;
+      const isBtnReady = idBtn && !idBtn.disabled && !idBtn.classList.contains('dc-btn--disabled');
+
+      // Wait at least 500ms so quickStrategy + Pass 1-3 finish mutating blocks before starting
+      if (attempts >= 3 && !isBlocklyBusy) {
+        if (isBtnReady) {
+          idBtn.click();
+          return;
+        }
+
+        if (typeof rootStore?.run_panel?.onRunButtonClick === 'function') {
+          rootStore.run_panel.onRunButtonClick();
+          return;
+        }
+
+        const allButtons = Array.from(document.querySelectorAll('button'));
+        const targetRunBtn = allButtons.find(
+          b => b.textContent?.trim() === 'Run' && !(b as HTMLButtonElement).disabled
+        );
+        if (targetRunBtn instanceof HTMLElement) {
+          targetRunBtn.click();
+          return;
+        }
       }
 
-      const allButtons = Array.from(document.querySelectorAll('button'));
-      const targetRunBtn = allButtons.find(b => b.textContent?.trim() === 'Run');
-      if (targetRunBtn instanceof HTMLElement) {
-        targetRunBtn.click();
+      if (attempts < maxAttempts) {
+        setTimeout(triggerRunWhenReady, 200);
       }
-    }, 650);
+    };
+
+    setTimeout(triggerRunWhenReady, 250);
   };
 
   return (
