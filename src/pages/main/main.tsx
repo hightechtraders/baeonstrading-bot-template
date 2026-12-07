@@ -166,15 +166,15 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
         <next>
           <block type="variables_set" id="init_maxStake">
             <field name="VAR" id="var_maxStake">maxStake</field>
-            <value name="VALUE"><shadow type="math_number"><field name="NUM">2.15</field></shadow></value>
+            <value name="VALUE"><shadow type="math_number"><field name="NUM">0.75</field></shadow></value>
             <next>
               <block type="variables_set" id="init_tp">
                 <field name="VAR" id="var_takeProfit">takeProfit</field>
-                <value name="VALUE"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+                <value name="VALUE"><shadow type="math_number"><field name="NUM">0.80</field></shadow></value>
                 <next>
                   <block type="variables_set" id="init_sl">
                     <field name="VAR" id="var_stopLoss">stopLoss</field>
-                    <value name="VALUE"><shadow type="math_number"><field name="NUM">5</field></shadow></value>
+                    <value name="VALUE"><shadow type="math_number"><field name="NUM">1.80</field></shadow></value>
                     <next>
                       <block type="variables_set" id="init_currStake">
                         <field name="VAR" id="var_currentStake">currentStake</field>
@@ -206,7 +206,7 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                                                 <next>
                                                   <block type="variables_set" id="init_max_win_streak">
                                                     <field name="VAR" id="var_maxWinStreak">maxWinStreak</field>
-                                                    <value name="VALUE"><shadow type="math_number"><field name="NUM">6</field></shadow></value>
+                                                    <value name="VALUE"><shadow type="math_number"><field name="NUM">10</field></shadow></value>
                                                   </block>
                                                 </next>
                                               </block>
@@ -761,8 +761,8 @@ const AppWrapper = observer(() => {
         }
         prev_bot_runs.current = current_bot_runs;
 
-        const takeProfitTarget = getBlocklyNumberVar('init_tp', 3.0, 'takeProfit');
-        const stopLossLimit = getBlocklyNumberVar('init_sl', 5.0, 'stopLoss');
+        const takeProfitTarget = getBlocklyNumberVar('init_tp', 0.80, 'takeProfit');
+        const stopLossLimit = getBlocklyNumberVar('init_sl', 1.80, 'stopLoss');
 
         if (free_bot_alert_fired.current || current_bot_runs === 0) return;
 
