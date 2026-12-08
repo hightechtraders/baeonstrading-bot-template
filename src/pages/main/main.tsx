@@ -124,6 +124,7 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
     <variable id="var_predictionDigit">predictionDigit</variable>
     <variable id="var_winStreak">winStreak</variable>
     <variable id="var_maxWinStreak">maxWinStreak</variable>
+    <variable id="var_wasInRecovery">wasInRecovery</variable>
   </variables>
   <block type="trade_definition" id="trade_def_sniper" deletable="false" x="0" y="60">
     <statement name="TRADE_OPTIONS">
@@ -207,6 +208,12 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                                                   <block type="variables_set" id="init_max_win_streak">
                                                     <field name="VAR" id="var_maxWinStreak">maxWinStreak</field>
                                                     <value name="VALUE"><shadow type="math_number"><field name="NUM">10</field></shadow></value>
+                                                    <next>
+                                                      <block type="variables_set" id="init_was_in_recovery">
+                                                        <field name="VAR" id="var_wasInRecovery">wasInRecovery</field>
+                                                        <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                                      </block>
+                                                    </next>
                                                   </block>
                                                 </next>
                                               </block>
@@ -322,104 +329,110 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                 <field name="VAR" id="var_winStreak">winStreak</field>
                 <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
                 <next>
-                  <block type="math_change" id="inc_streak">
-                    <field name="VAR" id="var_lossStreak">lossStreak</field>
-                    <value name="DELTA"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+                  <block type="variables_set" id="set_was_in_recovery">
+                    <field name="VAR" id="var_wasInRecovery">wasInRecovery</field>
+                    <value name="VALUE"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
                     <next>
-                      <block type="controls_if" id="handle_consecutive_losses">
-                        <value name="IF0">
-                          <block type="logic_compare">
-                            <field name="OP">LTE</field>
-                            <value name="A"><block type="variables_get"><field name="VAR" id="var_lossStreak">lossStreak</field></block></value>
-                            <value name="B"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
-                          </block>
-                        </value>
-                        <statement name="DO0">
-                          <block type="math_change" id="add_deficit_loss">
-                            <field name="VAR" id="var_negativeDeficit">negativeDeficit</field>
-                            <value name="DELTA"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
-                            <next>
-                              <block type="variables_set" id="set_recovery_runs_3">
-                                <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
-                                <value name="VALUE"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+                      <block type="math_change" id="inc_streak">
+                        <field name="VAR" id="var_lossStreak">lossStreak</field>
+                        <value name="DELTA"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+                        <next>
+                          <block type="controls_if" id="handle_consecutive_losses">
+                            <value name="IF0">
+                              <block type="logic_compare">
+                                <field name="OP">LTE</field>
+                                <value name="A"><block type="variables_get"><field name="VAR" id="var_lossStreak">lossStreak</field></block></value>
+                                <value name="B"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+                              </block>
+                            </value>
+                            <statement name="DO0">
+                              <block type="math_change" id="add_deficit_loss">
+                                <field name="VAR" id="var_negativeDeficit">negativeDeficit</field>
+                                <value name="DELTA"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
                                 <next>
-                                  <block type="variables_set" id="calc_recovery_stake">
-                                    <field name="VAR" id="var_currentStake">currentStake</field>
-                                    <value name="VALUE">
-                                      <block type="math_arithmetic">
-                                        <field name="OP">DIVIDE</field>
-                                        <value name="A">
-                                          <block type="math_round">
-                                            <field name="OP">ROUND</field>
-                                            <value name="NUM">
-                                              <block type="math_arithmetic">
-                                                <field name="OP">MULTIPLY</field>
-                                                <value name="A">
+                                  <block type="variables_set" id="set_recovery_runs_3">
+                                    <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
+                                    <value name="VALUE"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+                                    <next>
+                                      <block type="variables_set" id="calc_recovery_stake">
+                                        <field name="VAR" id="var_currentStake">currentStake</field>
+                                        <value name="VALUE">
+                                          <block type="math_arithmetic">
+                                            <field name="OP">DIVIDE</field>
+                                            <value name="A">
+                                              <block type="math_round">
+                                                <field name="OP">ROUND</field>
+                                                <value name="NUM">
                                                   <block type="math_arithmetic">
-                                                    <field name="OP">DIVIDE</field>
+                                                    <field name="OP">MULTIPLY</field>
                                                     <value name="A">
                                                       <block type="math_arithmetic">
-                                                        <field name="OP">ADD</field>
-                                                        <value name="A"><block type="variables_get"><field name="VAR" id="var_negativeDeficit">negativeDeficit</field></block></value>
-                                                        <value name="B">
+                                                        <field name="OP">DIVIDE</field>
+                                                        <value name="A">
                                                           <block type="math_arithmetic">
-                                                            <field name="OP">MULTIPLY</field>
-                                                            <value name="A"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
-                                                            <value name="B"><shadow type="math_number"><field name="NUM">0.19</field></shadow></value>
+                                                            <field name="OP">ADD</field>
+                                                            <value name="A"><block type="variables_get"><field name="VAR" id="var_negativeDeficit">negativeDeficit</field></block></value>
+                                                            <value name="B">
+                                                              <block type="math_arithmetic">
+                                                                <field name="OP">MULTIPLY</field>
+                                                                <value name="A"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
+                                                                <value name="B"><shadow type="math_number"><field name="NUM">0.19</field></shadow></value>
+                                                              </block>
+                                                            </value>
                                                           </block>
                                                         </value>
+                                                        <value name="B"><shadow type="math_number"><field name="NUM">0.57</field></shadow></value>
                                                       </block>
                                                     </value>
-                                                    <value name="B"><shadow type="math_number"><field name="NUM">0.57</field></shadow></value>
+                                                    <value name="B"><shadow type="math_number"><field name="NUM">100</field></shadow></value>
                                                   </block>
                                                 </value>
-                                                <value name="B"><shadow type="math_number"><field name="NUM">100</field></shadow></value>
                                               </block>
                                             </value>
+                                            <value name="B"><shadow type="math_number"><field name="NUM">100</field></shadow></value>
                                           </block>
                                         </value>
-                                        <value name="B"><shadow type="math_number"><field name="NUM">100</field></shadow></value>
-                                      </block>
-                                    </value>
-                                    <next>
-                                      <block type="controls_if" id="cap_at_max_stake">
-                                        <value name="IF0">
-                                          <block type="logic_compare">
-                                            <field name="OP">GT</field>
-                                            <value name="A"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
-                                            <value name="B"><block type="variables_get"><field name="VAR" id="var_maxStake">maxStake</field></block></value>
-                                          </block>
-                                        </value>
-                                        <statement name="DO0">
-                                          <block type="variables_set" id="reset_stake_over_max">
-                                            <field name="VAR" id="var_currentStake">currentStake</field>
-                                            <value name="VALUE"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
-                                            <next>
-                                              <block type="variables_set" id="reset_deficit_over_max">
-                                                <field name="VAR" id="var_negativeDeficit">negativeDeficit</field>
-                                                <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                        <next>
+                                          <block type="controls_if" id="cap_at_max_stake">
+                                            <value name="IF0">
+                                              <block type="logic_compare">
+                                                <field name="OP">GT</field>
+                                                <value name="A"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
+                                                <value name="B"><block type="variables_get"><field name="VAR" id="var_maxStake">maxStake</field></block></value>
+                                              </block>
+                                            </value>
+                                            <statement name="DO0">
+                                              <block type="variables_set" id="reset_stake_over_max">
+                                                <field name="VAR" id="var_currentStake">currentStake</field>
+                                                <value name="VALUE"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
                                                 <next>
-                                                  <block type="variables_set" id="reset_runs_over_max">
-                                                    <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
+                                                  <block type="variables_set" id="reset_deficit_over_max">
+                                                    <field name="VAR" id="var_negativeDeficit">negativeDeficit</field>
                                                     <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                                    <next>
+                                                      <block type="variables_set" id="reset_runs_over_max">
+                                                        <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
+                                                        <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                                      </block>
+                                                    </next>
                                                   </block>
                                                 </next>
                                               </block>
-                                            </next>
+                                            </statement>
                                           </block>
-                                        </statement>
+                                        </next>
                                       </block>
                                     </next>
                                   </block>
                                 </next>
                               </block>
+                            </statement>
+                            <next>
+                              <block type="timeout" id="cooldown_3_ticks">
+                                <statement name="TIMEOUTSTACK"></statement>
+                                <value name="SECONDS"><shadow type="math_number"><field name="NUM">${cooldownSeconds}</field></shadow></value>
+                              </block>
                             </next>
-                          </block>
-                        </statement>
-                        <next>
-                          <block type="timeout" id="cooldown_3_ticks">
-                            <statement name="TIMEOUTSTACK"></statement>
-                            <value name="SECONDS"><shadow type="math_number"><field name="NUM">${cooldownSeconds}</field></shadow></value>
                           </block>
                         </next>
                       </block>
@@ -461,17 +474,45 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                       <block type="logic_operation">
                         <field name="OP">AND</field>
                         <value name="A">
-                          <block type="logic_compare">
-                            <field name="OP">LT</field>
-                            <value name="A"><block type="variables_get"><field name="VAR" id="var_lossStreak">lossStreak</field></block></value>
-                            <value name="B"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+                          <block type="logic_operation">
+                            <field name="OP">AND</field>
+                            <value name="A">
+                              <block type="logic_compare">
+                                <field name="OP">LT</field>
+                                <value name="A"><block type="variables_get"><field name="VAR" id="var_lossStreak">lossStreak</field></block></value>
+                                <value name="B"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+                              </block>
+                            </value>
+                            <value name="B">
+                              <block type="logic_compare">
+                                <field name="OP">LT</field>
+                                <value name="A"><block type="variables_get"><field name="VAR" id="var_winStreak">winStreak</field></block></value>
+                                <value name="B"><block type="variables_get"><field name="VAR" id="var_maxWinStreak">maxWinStreak</field></block></value>
+                              </block>
+                            </value>
                           </block>
                         </value>
                         <value name="B">
-                          <block type="logic_compare">
-                            <field name="OP">LT</field>
-                            <value name="A"><block type="variables_get"><field name="VAR" id="var_winStreak">winStreak</field></block></value>
-                            <value name="B"><block type="variables_get"><field name="VAR" id="var_maxWinStreak">maxWinStreak</field></block></value>
+                          <block type="logic_negate">
+                            <value name="BOOL">
+                              <block type="logic_operation">
+                                <field name="OP">AND</field>
+                                <value name="A">
+                                  <block type="logic_compare">
+                                    <field name="OP">EQ</field>
+                                    <value name="A"><block type="variables_get"><field name="VAR" id="var_wasInRecovery">wasInRecovery</field></block></value>
+                                    <value name="B"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+                                  </block>
+                                </value>
+                                <value name="B">
+                                  <block type="logic_compare">
+                                    <field name="OP">GTE</field>
+                                    <value name="A"><block type="variables_get"><field name="VAR" id="var_totalProfit">totalProfit</field></block></value>
+                                    <value name="B"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
+                                  </block>
+                                </value>
+                              </block>
+                            </value>
                           </block>
                         </value>
                       </block>
@@ -784,15 +825,21 @@ const AppWrapper = observer(() => {
             const timer = setTimeout(() => {
                 if (free_bot_alert_fired.current) return;
                 const latestStats = (transactions as any)?.statistics || {};
+                const txList = (transactions as any)?.transactions || [];
                 const finalProfit = Number(
                     latestStats.total_profit ?? (summary_card as any)?.total_profit ?? current_bot_profit
                 );
                 const finalRuns = Number(
-                    latestStats.total_runs ?? (transactions as any)?.transactions?.length ?? current_bot_runs
+                    latestStats.total_runs ?? txList.length ?? current_bot_runs
                 );
                 if (finalRuns === 0) return;
 
-                if (finalProfit >= takeProfitTarget) {
+                const baseStake = getBlocklyNumberVar('init_stake', 0.35, 'stake');
+                const hadRecoveryLoss =
+                    Number(latestStats.lost_contracts ?? 0) > 0 ||
+                    txList.some((tx: any) => Number(tx?.profit ?? tx?.contract_info?.profit ?? 0) < 0);
+
+                if (finalProfit >= takeProfitTarget || (hadRecoveryLoss && finalProfit >= baseStake)) {
                     free_bot_alert_fired.current = true;
                     AudioAlerts.showModal('PROFIT', finalProfit, takeProfitTarget, finalRuns);
                 } else if (finalProfit <= -stopLossLimit) {
