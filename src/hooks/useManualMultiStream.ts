@@ -244,8 +244,16 @@ export function useManualMultiStream(
   const isOverWinnable = targetDigit >= 0 && targetDigit < 9;
   const isUnderWinnable = targetDigit > 0 && targetDigit <= 9;
 
-  const canBuyOver = isStakeValid && isOverWinnable && cooldownTicksRemaining === 0;
-  const canBuyUnder = isStakeValid && isUnderWinnable && cooldownTicksRemaining === 0;
+  // 2.2-second mobile network-lag circuit breaker: locks entries & signals if ticks stall
+  const lastTickAgeMs = lastTickTime[activeSymbol]
+    ? Date.now() - lastTickTime[activeSymbol]
+    : 0;
+  const isStreamLagging = lastTickAgeMs > 2200;
+
+  const canBuyOver =
+    isStakeValid && isOverWinnable && cooldownTicksRemaining === 0 && !isStreamLagging;
+  const canBuyUnder =
+    isStakeValid && isUnderWinnable && cooldownTicksRemaining === 0 && !isStreamLagging;
 
   // 1. Bootstrap 1,000-tick buffers and live subscriptions across all 10 volatility indices
   useEffect(() => {
@@ -469,6 +477,16 @@ export function useManualMultiStream(
         recommendedDigit: null,
         headline: `Cooldown: letting market settle (${cooldownTicksRemaining} ticks left)...`,
         subtext: 'Preventing back-to-back impulsive entries',
+      };
+    }
+
+    if (isStreamLagging) {
+      return {
+        isReady: false,
+        recommendedSide: null,
+        recommendedDigit: null,
+        headline: `NETWORK LAG DETECTED (${(lastTickAgeMs / 1000).toFixed(1)}s stall) — Entries Locked`,
+        subtext: 'Waiting for 1-second WebSocket tick stream to stabilize...',
       };
     }
 
