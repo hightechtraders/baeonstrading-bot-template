@@ -31,6 +31,61 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const isSingleAccount = !accountList || accountList.length <= 1;
     const currentLoginid = activeLoginid || (activeAccount as any)?.loginid;
 
+    const mergeBalances = useCallback((updates: Record<string, number | null | undefined>) => {
+        setStreamedBalances(prev => {
+            let changed = false;
+            const next = { ...prev };
+            for (const [id, rawVal] of Object.entries(updates)) {
+                if (!id) continue;
+                const parsed = parseNumericBalance(rawVal);
+                if (parsed !== null && next[id] !== parsed) {
+                    next[id] = parsed;
+                    changed = true;
+                }
+            }
+            return changed ? next : prev;
+        });
+    }, []);
+
+    // Sync initial & store-level balances across all known accounts immediately
+    useEffect(() => {
+        const clientAny = client as any;
+        const updates: Record<string, number | null | undefined> = {};
+
+        (accountList || []).forEach(acc => {
+            if (acc?.loginid) {
+                updates[acc.loginid] = acc.balance;
+            }
+        });
+
+        if (clientAny?.accounts && typeof clientAny.accounts === 'object') {
+            Object.entries(clientAny.accounts).forEach(([id, accData]: [string, any]) => {
+                if (accData && typeof accData === 'object' && 'balance' in accData) {
+                    updates[id] = accData.balance;
+                }
+            });
+        }
+
+        const allAccMap = clientAny?.all_accounts_balance?.accounts;
+        if (allAccMap && typeof allAccMap === 'object') {
+            Object.entries(allAccMap).forEach(([id, accData]: [string, any]) => {
+                if (accData && typeof accData === 'object' && 'balance' in accData) {
+                    updates[id] = accData.balance;
+                }
+            });
+        }
+
+        if (currentLoginid && typeof clientAny?.balance !== 'undefined') {
+            updates[currentLoginid] = clientAny.balance;
+        }
+
+        if ((activeAccount as any)?.loginid && typeof (activeAccount as any)?.balance !== 'undefined') {
+            updates[(activeAccount as any).loginid] = (activeAccount as any).balance;
+        }
+
+        mergeBalances(updates);
+    }, [accountList, activeAccount, client, currentLoginid, mergeBalances]);
+
     const getLiveBalance = useCallback(
         (loginid?: string, fallbackBalance?: number | string) => {
             const clientAny = client as any;
@@ -63,21 +118,39 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         try {
             const clientAny = client as any;
             if (typeof clientAny?.fetchAllAccountsBalance === 'function') {
-                clientAny.fetchAllAccountsBalance();
+                const res = clientAny.fetchAllAccountsBalance();
+                if (res && typeof res.then === 'function') {
+                    res.then((data: any) => {
+                        const accMap = data?.all_accounts_balance?.accounts || data?.accounts;
+                        if (accMap && typeof accMap === 'object') {
+                            const mapUpdates: Record<string, any> = {};
+                            Object.entries(accMap).forEach(([id, info]: [string, any]) => {
+                                if (info && 'balance' in info) mapUpdates[id] = info.balance;
+                            });
+                            mergeBalances(mapUpdates);
+                        }
+                    }).catch(() => {});
+                }
             }
             if (typeof clientAny?.updateBalance === 'function') {
                 clientAny.updateBalance();
             }
             if (typeof api_base?.api?.send === 'function') {
                 const req = api_base.api.send({ balance: 1, subscribe: 1 });
-                if (req && typeof req.catch === 'function') {
-                    req.catch(() => {});
+                if (req && typeof req.then === 'function') {
+                    req.then((res: any) => {
+                        if (res?.balance) {
+                            mergeBalances({
+                                [res.balance.loginid || currentLoginid]: res.balance.balance,
+                            });
+                        }
+                    }).catch(() => {});
                 }
             }
         } catch {
             // Ignore transient socket errors
         }
-    }, [client]);
+    }, [client, currentLoginid, mergeBalances]);
 
     // Subscribe to live balance updates on active account & listen to WS/API balance responses
     useEffect(() => {
@@ -92,9 +165,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
             const balValue = parseNumericBalance(balObj?.balance);
             const loginid = balObj?.loginid || currentLoginid;
             if (balValue !== null && loginid) {
-                setStreamedBalances(prev =>
-                    prev[loginid] === balValue ? prev : { ...prev, [loginid]: balValue }
-                );
+                mergeBalances({ [loginid]: balValue });
             }
         };
 
@@ -102,8 +173,11 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
             const apiAny = api_base?.api as any;
             if (typeof apiAny?.onMessage === 'function' && typeof apiAny?.onMessage().subscribe === 'function') {
                 subscription = apiAny.onMessage().subscribe((msg: any) => {
+                    if (isCancelled || !msg) return;
                     if (msg?.msg_type === 'balance' && msg?.balance) {
                         handleBalancePayload(msg.balance);
+                    } else if (msg?.authorize?.balance !== undefined && msg?.authorize?.loginid) {
+                        mergeBalances({ [msg.authorize.loginid]: msg.authorize.balance });
                     }
                 });
             }
@@ -127,7 +201,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                 // Ignore cleanup errors
             }
         };
-    }, [currentLoginid]);
+    }, [currentLoginid, mergeBalances]);
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
