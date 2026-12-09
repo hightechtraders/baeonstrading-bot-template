@@ -65,8 +65,6 @@ const VOLATILITY_OPTIONS = [
     { value: '1HZ100V', label: 'Volatility 100 (1s)' },
 ];
 
-const DEFAULT_DASHBOARD_BOT_ID = 'traderscore_default_split_sniper';
-
 type TFreeBotStrategy = {
     id: string;
     strategyName: string;
@@ -662,85 +660,10 @@ const AppWrapper = observer(() => {
         return null;
     }, []);
 
-    const ensureDefaultDashboardBot = React.useCallback(() => {
-        try {
-            const lm = load_modal as any;
-            const defaultXml = buildSplitSniperXml(selected_free_bot_market || 'R_10', 1);
-            const defaultStrategy = {
-                id: DEFAULT_DASHBOARD_BOT_ID,
-                name: 'Over 1 Under 8 - 3 Run Split Sniper (Default)',
-                xml: defaultXml,
-                save_type: 'local',
-                timestamp: Date.now(),
-            };
-
-            if (Array.isArray(lm?.dashboard_strategies)) {
-                const existsInStore = lm.dashboard_strategies.some(
-                    (item: any) => item?.id === DEFAULT_DASHBOARD_BOT_ID
-                );
-                if (!existsInStore && typeof lm?.setDashboardStrategies === 'function') {
-                    lm.setDashboardStrategies([defaultStrategy, ...lm.dashboard_strategies]);
-                }
-            }
-
-            const rawSaved = localStorage.getItem('saved_workspaces');
-            const parsedSaved = rawSaved ? JSON.parse(rawSaved) : [];
-            if (Array.isArray(parsedSaved)) {
-                const existsInStorage = parsedSaved.some(
-                    (item: any) => item?.id === DEFAULT_DASHBOARD_BOT_ID
-                );
-                if (!existsInStorage) {
-                    parsedSaved.unshift(defaultStrategy);
-                    localStorage.setItem('saved_workspaces', JSON.stringify(parsedSaved));
-                }
-            }
-        } catch (err) {
-            console.warn('[Dashboard] Could not seed default bot:', err);
-        }
-    }, [load_modal, selected_free_bot_market]);
-
     React.useEffect(() => {
-        if (has_cleared_initial_workspace.current) return;
+        if (has_cleared_initial_workspace.current || is_loading) return;
 
-        // 1. Clear only active/autosave canvas keys — NEVER wipe saved Dashboard strategies
-        const wipeActiveCanvasKeys = (storage: Storage) => {
-            try {
-                Object.keys(storage).forEach(key => {
-                    const lower = key.toLowerCase();
-                    if (
-                        lower.includes('dbot_auto_save') ||
-                        lower.includes('recent_strategies') ||
-                        lower.includes('active_workspace') ||
-                        lower === 'recent_workspace'
-                    ) {
-                        storage.removeItem(key);
-                    }
-                });
-            } catch {
-                // Ignore restricted storage contexts
-            }
-        };
-        wipeActiveCanvasKeys(localStorage);
-        wipeActiveCanvasKeys(sessionStorage);
-
-        // 2. Clear active canvas recovery DBs while leaving saved Dashboard storage intact
-        try {
-            if (typeof indexedDB !== 'undefined') {
-                ['dbot_workspace_db', 'DerivBotWorkspace', 'bot_workspace'].forEach(dbName => {
-                    try {
-                        indexedDB.deleteDatabase(dbName);
-                    } catch {
-                        // Ignore per-DB errors
-                    }
-                });
-            }
-        } catch {
-            // Ignore IndexedDB errors
-        }
-
-        if (is_loading) return;
-
-        // 3. Clear stale run statistics and transactions from previous session
+        // Clear stale run statistics and transactions from previous session only
         clear?.();
         try {
             (transactions as any)?.clear?.();
@@ -748,15 +671,11 @@ const AppWrapper = observer(() => {
             // Ignore if unavailable
         }
 
-        // 4. Seed default bot into Dashboard list without loading it into the Blockly builder
-        ensureDefaultDashboardBot();
-
-        // 5. Reset Blockly canvas to clean default starter blocks once DBot finishes async restore
         let cancelled = false;
         let attempts = 0;
         const maxAttempts = 12;
 
-        const resetToCleanDefaultBlocks = async () => {
+        const resetWorkspaceOnly = async () => {
             if (cancelled || pending_free_bot_load) return;
 
             const Blockly = (window as any).Blockly;
@@ -795,26 +714,17 @@ const AppWrapper = observer(() => {
 
             attempts += 1;
             if (attempts < maxAttempts && !cancelled) {
-                setTimeout(resetToCleanDefaultBlocks, 250);
+                setTimeout(resetWorkspaceOnly, 250);
             }
         };
 
-        resetToCleanDefaultBlocks();
+        resetWorkspaceOnly();
         has_cleared_initial_workspace.current = true;
 
         return () => {
             cancelled = true;
         };
-    }, [
-        is_loading,
-        pending_free_bot_load,
-        clear,
-        transactions,
-        load_modal,
-        blockly_store,
-        parseXmlToDom,
-        ensureDefaultDashboardBot,
-    ]);
+    }, [is_loading, pending_free_bot_load, clear, transactions, load_modal, blockly_store, parseXmlToDom]);
 
     const stats = (transactions as any)?.statistics || {};
     const is_bot_running = Boolean(
