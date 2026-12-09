@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { observer } from 'mobx-react-lite';
 import { addComma, getCurrencyDisplayCode, getDecimalPlaces } from '@/components/shared';
@@ -148,14 +148,12 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
 
     const toggleDropdown = useCallback(() => {
         if (is_bot_running || isSingleAccount) return;
-        setIsOpen(prev => {
-            const next = !prev;
-            if (next) {
-                requestBalanceSync();
-            }
-            return next;
-        });
-    }, [is_bot_running, isSingleAccount, requestBalanceSync]);
+        const nextOpen = !isOpen;
+        setIsOpen(nextOpen);
+        if (nextOpen) {
+            requestBalanceSync();
+        }
+    }, [is_bot_running, isSingleAccount, isOpen, requestBalanceSync]);
 
     const handleAccountSelect = useCallback(
         async (loginid: string) => {
@@ -171,22 +169,6 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         [client, requestBalanceSync]
     );
 
-    const formattedAccounts = useMemo(() => {
-        if (!accountList) return [];
-        return accountList
-            .map(account => {
-                const liveBal = getLiveBalance(account.loginid, account.balance);
-                return {
-                    loginid: account.loginid,
-                    currency: account.currency,
-                    balance: addComma(liveBal.toFixed(getDecimalPlaces(account.currency))),
-                    isVirtual: isDemoAccount(account.loginid),
-                    isActive: account.loginid === activeLoginid,
-                };
-            })
-            .sort((a, b) => (a.isActive ? -1 : b.isActive ? 1 : 0));
-    }, [accountList, activeLoginid, getLiveBalance]);
-
     if (!activeAccount) return null;
 
     const { currency, isVirtual, balance } = activeAccount;
@@ -194,6 +176,19 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         getLiveBalance(currentLoginid, balance).toFixed(getDecimalPlaces(currency))
     );
     const showChevron = !isSingleAccount && !is_bot_running;
+
+    const formattedAccounts = (accountList || [])
+        .map(account => {
+            const liveBal = getLiveBalance(account.loginid, account.balance);
+            return {
+                loginid: account.loginid,
+                currency: account.currency,
+                balance: addComma(liveBal.toFixed(getDecimalPlaces(account.currency))),
+                isVirtual: isDemoAccount(account.loginid),
+                isActive: account.loginid === activeLoginid,
+            };
+        })
+        .sort((a, b) => (a.isActive ? -1 : b.isActive ? 1 : 0));
 
     return (
         <div className='acc-info__wrapper' ref={wrapperRef} style={{ marginRight: '14px' }}>
