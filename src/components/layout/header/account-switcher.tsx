@@ -124,6 +124,20 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         mergeBalances(updates, { preferExistingStream: true });
     }, [accountList, activeAccount, client, currentLoginid, mergeBalances]);
 
+    // Always reflect fresh accountList changes (updated live by api-base.ts via setAccountList)
+    useEffect(() => {
+        if (!Array.isArray(accountList) || accountList.length === 0) return;
+        const freshMap: Record<string, unknown> = {};
+        for (const acc of accountList) {
+            if (acc?.loginid && typeof acc?.balance !== 'undefined') {
+                freshMap[acc.loginid] = acc.balance;
+            }
+        }
+        if (Object.keys(freshMap).length > 0) {
+            mergeBalances(freshMap);
+        }
+    }, [accountList, mergeBalances]);
+
     const getLiveBalance = useCallback(
         (loginid?: string, fallbackBalance?: number | string) => {
             const clientAny = client as any;
@@ -221,63 +235,115 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         [client, currentLoginid, mergeBalances]
     );
 
-    // Listen to incoming WebSocket balance/authorize payloads and subscribe on active login change
+    // Attach directly to native WebSocket message events + trade settlement events for instant updates
     useEffect(() => {
         if (!currentLoginid) return;
 
         let isCancelled = false;
-        let subscription: { unsubscribe?: () => void } | null = null;
+        let rxSubscription: { unsubscribe?: () => void } | null = null;
+        let attachedWs: WebSocket | null = null;
 
-        const handleBalancePayload = (payload: any) => {
-            if (isCancelled || !payload) return;
+        const handleRawMessage = (rawData: unknown) => {
+            if (isCancelled || !rawData) return;
+            try {
+                const msg = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+                if (!msg || typeof msg !== 'object') return;
 
-            if (payload?.accounts && typeof payload.accounts === 'object') {
-                mergeBalances(extractBalanceMap(payload.accounts));
-            }
-
-            const balObj = payload?.balance || payload;
-            const balValue = parseNumericBalance(balObj?.balance);
-            const loginid = balObj?.loginid || currentLoginid;
-            if (balValue !== null && loginid) {
-                mergeBalances({ [loginid]: balValue });
+                if ((msg as any).msg_type === 'balance' && (msg as any).balance) {
+                    const balObj = (msg as any).balance;
+                    if (balObj?.accounts && typeof balObj.accounts === 'object') {
+                        mergeBalances(extractBalanceMap(balObj.accounts));
+                    }
+                    const balValue = parseNumericBalance(balObj?.balance);
+                    const loginid = balObj?.loginid || currentLoginid;
+                    if (balValue !== null && loginid) {
+                        mergeBalances({ [loginid]: balValue });
+                    }
+                } else if ((msg as any).msg_type === 'transaction' && (msg as any).transaction) {
+                    const tx = (msg as any).transaction;
+                    const txBalance = parseNumericBalance(tx?.balance);
+                    if (txBalance !== null) {
+                        mergeBalances({ [currentLoginid]: txBalance });
+                    }
+                } else if ((msg as any).authorize?.loginid) {
+                    const auth = (msg as any).authorize;
+                    const authUpdates: Record<string, unknown> = {};
+                    if (auth.balance !== undefined) {
+                        authUpdates[auth.loginid] = auth.balance;
+                    }
+                    if (Array.isArray(auth.account_list)) {
+                        for (const acc of auth.account_list) {
+                            if (acc?.loginid && acc?.balance !== undefined) {
+                                authUpdates[acc.loginid] = acc.balance;
+                            }
+                        }
+                    }
+                    if (Object.keys(authUpdates).length > 0) {
+                        mergeBalances(authUpdates);
+                    }
+                }
+            } catch {
+                // Ignore non-JSON frames
             }
         };
 
-        try {
+        const onWsMessageEvent = (event: MessageEvent) => handleRawMessage(event.data);
+
+        const bindSocketListener = () => {
             const apiAny = api_base?.api as any;
-            if (typeof apiAny?.onMessage === 'function' && typeof apiAny?.onMessage().subscribe === 'function') {
-                subscription = apiAny.onMessage().subscribe((msg: any) => {
-                    if (isCancelled || !msg) return;
-                    if (msg?.msg_type === 'balance' && msg?.balance) {
-                        handleBalancePayload(msg.balance);
-                    } else if (msg?.authorize?.loginid) {
-                        const authUpdates: Record<string, unknown> = {};
-                        if (msg.authorize.balance !== undefined) {
-                            authUpdates[msg.authorize.loginid] = msg.authorize.balance;
-                        }
-                        if (msg.authorize.account_list && Array.isArray(msg.authorize.account_list)) {
-                            for (const acc of msg.authorize.account_list) {
-                                if (acc?.loginid && acc?.balance !== undefined) {
-                                    authUpdates[acc.loginid] = acc.balance;
-                                }
-                            }
-                        }
-                        if (Object.keys(authUpdates).length > 0) {
-                            mergeBalances(authUpdates);
-                        }
-                    }
-                });
+            const ws = apiAny?.connection as WebSocket | undefined;
+            if (ws && ws !== attachedWs && typeof ws.addEventListener === 'function') {
+                if (attachedWs) {
+                    attachedWs.removeEventListener('message', onWsMessageEvent);
+                }
+                attachedWs = ws;
+                attachedWs.addEventListener('message', onWsMessageEvent);
             }
 
-            requestBalanceSync(currentLoginid);
-        } catch {
-            // Ignore subscription errors while socket initializes
-        }
+            if (!rxSubscription && typeof apiAny?.onMessage === 'function') {
+                try {
+                    const observable = apiAny.onMessage();
+                    if (observable && typeof observable.subscribe === 'function') {
+                        rxSubscription = observable.subscribe((msg: any) => handleRawMessage(msg));
+                    }
+                } catch {
+                    // Ignore if RxJS stream not yet ready
+                }
+            }
+        };
+
+        // Immediately force a balance pull whenever a trade opens/settles
+        const onPnlUpdate = () => {
+            mergeBalances(readCachedAccountDetailsMap());
+            const apiAny = api_base?.api as any;
+            if (typeof apiAny?.send === 'function') {
+                const req = apiAny.send({ balance: 1 });
+                if (req && typeof req.then === 'function') {
+                    req.then((res: any) => {
+                        if (res?.balance?.balance !== undefined) {
+                            mergeBalances({
+                                [res.balance.loginid || currentLoginid]: res.balance.balance,
+                            });
+                        }
+                    }).catch(() => {});
+                }
+            }
+        };
+
+        bindSocketListener();
+        const rebindTimer = window.setInterval(bindSocketListener, 1000);
+        window.addEventListener('deriv_pnl_update', onPnlUpdate);
+        requestBalanceSync(currentLoginid);
 
         return () => {
             isCancelled = true;
+            window.clearInterval(rebindTimer);
+            window.removeEventListener('deriv_pnl_update', onPnlUpdate);
+            if (attachedWs) {
+                attachedWs.removeEventListener('message', onWsMessageEvent);
+            }
             try {
-                subscription?.unsubscribe?.();
+                rxSubscription?.unsubscribe?.();
             } catch {
                 // Ignore cleanup errors
             }
