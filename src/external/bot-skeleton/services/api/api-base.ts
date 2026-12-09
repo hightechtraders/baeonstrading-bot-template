@@ -94,6 +94,103 @@ class APIBase {
         return `deriv_session_trades_${loginid}`;
     }
 
+    private syncAccountBalanceAcrossStores(loginid: string, balanceValue: number, currency?: string) {
+        if (!loginid || Number.isNaN(balanceValue)) return;
+
+        const currentClientStore = globalObserver.getState('client.store') as any;
+
+        if (currentClientStore?.all_accounts_balance?.accounts?.[loginid]) {
+            currentClientStore.all_accounts_balance = {
+                ...currentClientStore.all_accounts_balance,
+                accounts: {
+                    ...currentClientStore.all_accounts_balance.accounts,
+                    [loginid]: {
+                        ...currentClientStore.all_accounts_balance.accounts[loginid],
+                        balance: balanceValue,
+                    },
+                },
+            };
+        }
+
+        if (currentClientStore?.accounts?.[loginid]) {
+            currentClientStore.accounts[loginid] = {
+                ...currentClientStore.accounts[loginid],
+                balance: balanceValue,
+            };
+        }
+
+        if (this.account_id && loginid === this.account_id) {
+            this.account_info = {
+                ...this.account_info,
+                balance: balanceValue,
+                currency: currency || (this.account_info as any)?.currency || this.session_currency || 'USD',
+                loginid,
+            };
+
+            if (currentClientStore) {
+                if (typeof currentClientStore.setBalance === 'function') {
+                    currentClientStore.setBalance(balanceValue.toFixed(2));
+                } else if ('balance' in currentClientStore) {
+                    currentClientStore.balance = balanceValue.toFixed(2);
+                }
+            }
+        }
+
+        // Keep client_account_details and connection-status-stream accountList synced
+        try {
+            const rawDetails = localStorage.getItem('client_account_details');
+            let parsedList: any[] = rawDetails ? JSON.parse(rawDetails) : [];
+
+            if (!Array.isArray(parsedList) || parsedList.length === 0) {
+                const storedAccounts = DerivWSAccountsService.getStoredAccounts();
+                if (Array.isArray(storedAccounts) && storedAccounts.length > 0) {
+                    parsedList = storedAccounts
+                        .filter(a => !a.status || a.status === 'active')
+                        .map(a => ({
+                            balance: parseFloat(a.balance) || 0,
+                            currency: a.currency || 'USD',
+                            is_virtual: a.account_type === 'demo' ? 1 : 0,
+                            loginid: a.account_id,
+                        }));
+                }
+            }
+
+            if (Array.isArray(parsedList) && parsedList.length > 0) {
+                const updatedList = parsedList.map((acc: any) =>
+                    acc?.loginid === loginid
+                        ? {
+                              ...acc,
+                              balance: balanceValue,
+                              currency: currency || acc.currency || 'USD',
+                          }
+                        : acc
+                );
+                localStorage.setItem('client_account_details', JSON.stringify(updatedList));
+                setAccountList(updatedList);
+            }
+        } catch {
+            // Ignore storage errors
+        }
+
+        // Also update deriv_accounts in sessionStorage if present
+        try {
+            const rawSessionAccounts = sessionStorage.getItem('deriv_accounts');
+            if (rawSessionAccounts) {
+                const sessionAccounts = JSON.parse(rawSessionAccounts);
+                if (Array.isArray(sessionAccounts)) {
+                    const updatedSession = sessionAccounts.map((acc: any) =>
+                        acc?.account_id === loginid || acc?.loginid === loginid
+                            ? { ...acc, balance: String(balanceValue) }
+                            : acc
+                    );
+                    sessionStorage.setItem('deriv_accounts', JSON.stringify(updatedSession));
+                }
+            }
+        } catch {
+            // Ignore sessionStorage errors
+        }
+    }
+
     private loadSessionPnl(loginid: string, currency = 'USD') {
         this.session_currency = currency;
         this.session_trades = [];
@@ -260,45 +357,25 @@ class APIBase {
                     try {
                         const data = JSON.parse(event.data);
 
-                        // Sync live balance updates directly into account_info and client.store
+                        // Sync live balance updates directly into account_info, client.store, and accountList
                         if (data && data.msg_type === 'balance' && data.balance) {
                             const balData = data.balance;
                             const nextBalance = Number(balData.balance);
                             const nextCurrency = balData.currency || this.session_currency || 'USD';
-                            const nextLoginId = balData.loginid || '';
+                            const nextLoginId = balData.loginid || this.account_id || '';
 
                             if (!Number.isNaN(nextBalance) && nextLoginId) {
-                                const currentClientStore = globalObserver.getState('client.store') as any;
+                                this.syncAccountBalanceAcrossStores(nextLoginId, nextBalance, nextCurrency);
+                            }
 
-                                if (currentClientStore?.all_accounts_balance?.accounts?.[nextLoginId]) {
-                                    currentClientStore.all_accounts_balance = {
-                                        ...currentClientStore.all_accounts_balance,
-                                        accounts: {
-                                            ...currentClientStore.all_accounts_balance.accounts,
-                                            [nextLoginId]: {
-                                                ...currentClientStore.all_accounts_balance.accounts[nextLoginId],
-                                                balance: nextBalance,
-                                            },
-                                        },
-                                    };
-                                }
-
-                                if (this.account_id && nextLoginId === this.account_id) {
-                                    this.account_info = {
-                                        ...this.account_info,
-                                        balance: nextBalance,
-                                        currency: nextCurrency,
-                                        loginid: nextLoginId,
-                                    };
-
-                                    if (currentClientStore) {
-                                        if (typeof currentClientStore.setBalance === 'function') {
-                                            currentClientStore.setBalance(nextBalance.toFixed(2));
-                                        } else if ('balance' in currentClientStore) {
-                                            currentClientStore.balance = nextBalance.toFixed(2);
-                                        }
+                            // Also handle multi-account balance payloads if returned
+                            if (balData.accounts && typeof balData.accounts === 'object') {
+                                Object.entries(balData.accounts).forEach(([accId, info]: [string, any]) => {
+                                    const accBal = Number(info?.balance);
+                                    if (accId && !Number.isNaN(accBal)) {
+                                        this.syncAccountBalanceAcrossStores(accId, accBal, info?.currency);
                                     }
-                                }
+                                });
                             }
                         }
 
@@ -333,12 +410,10 @@ class APIBase {
                         }
 
                         if (data && data.msg_type === 'tick' && data.tick) {
-                            // Record timestamp if R_10 tick is received
                             if (data.tick.symbol === 'R_10') {
                                 this.last_r10_tick_timestamp = Date.now();
                             }
 
-                            // Forward live ticks directly into ScannerBridge for score computation & UI sorting
                             ScannerBridge.pushTick(data.tick.symbol, Number(data.tick.quote));
 
                             window.dispatchEvent(
@@ -452,6 +527,10 @@ class APIBase {
 
             const resolvedLoginId = balance?.loginid || this.account_id;
             const resolvedCurrency = balance?.currency || 'USD';
+            const liveActiveBalance =
+                typeof balance?.balance !== 'undefined' && !Number.isNaN(Number(balance.balance))
+                    ? Number(balance.balance)
+                    : undefined;
             this.account_id = resolvedLoginId;
 
             if (resolvedLoginId !== previousAccountId || this.settled_contract_ids.size === 0) {
@@ -459,7 +538,7 @@ class APIBase {
             }
 
             this.account_info = {
-                balance: balance?.balance,
+                balance: liveActiveBalance ?? balance?.balance,
                 currency: resolvedCurrency,
                 loginid: resolvedLoginId,
             };
@@ -468,36 +547,68 @@ class APIBase {
             const account_type = getAccountType(resolvedLoginId);
             const currentAccount = resolvedLoginId
                 ? {
-                      balance: balance.balance,
+                      balance: liveActiveBalance ?? balance?.balance ?? 0,
                       currency: resolvedCurrency,
                       is_virtual: account_type === 'real' ? 0 : 1,
                       loginid: resolvedLoginId,
                   }
                 : null;
 
+            // Merge previously cached client_account_details with DerivWSAccountsService and override active account with fresh liveActiveBalance
+            let cachedDetailsMap: Record<string, number> = {};
+            try {
+                const rawCached = localStorage.getItem('client_account_details');
+                if (rawCached) {
+                    const parsedCached = JSON.parse(rawCached);
+                    if (Array.isArray(parsedCached)) {
+                        parsedCached.forEach((item: any) => {
+                            if (item?.loginid && typeof item?.balance === 'number' && !Number.isNaN(item.balance)) {
+                                cachedDetailsMap[item.loginid] = item.balance;
+                            }
+                        });
+                    }
+                }
+            } catch {
+                // Ignore parse errors
+            }
+
             const storedAccounts = DerivWSAccountsService.getStoredAccounts();
             const accountList =
                 storedAccounts && storedAccounts.length > 0
                     ? storedAccounts
                           .filter(a => !a.status || a.status === 'active')
-                          .map(a => ({
-                              balance: parseFloat(a.balance) || 0,
-                              currency: a.currency || 'USD',
-                              is_virtual: a.account_type === 'demo' ? 1 : 0,
-                              loginid: a.account_id,
-                          }))
+                          .map(a => {
+                              const isCurrent = a.account_id === resolvedLoginId;
+                              const resolvedBal =
+                                  isCurrent && typeof liveActiveBalance === 'number'
+                                      ? liveActiveBalance
+                                      : typeof cachedDetailsMap[a.account_id] === 'number'
+                                        ? cachedDetailsMap[a.account_id]
+                                        : parseFloat(a.balance) || 0;
+
+                              return {
+                                  balance: resolvedBal,
+                                  currency: (isCurrent ? resolvedCurrency : a.currency) || 'USD',
+                                  is_virtual: a.account_type === 'demo' ? 1 : 0,
+                                  loginid: a.account_id,
+                              };
+                          })
                     : currentAccount
                       ? [currentAccount]
                       : [];
 
             setAccountList(accountList);
             setAuthData({
-                balance: balance?.balance,
+                balance: liveActiveBalance ?? balance?.balance,
                 currency: resolvedCurrency,
                 loginid: resolvedLoginId,
                 is_virtual: account_type === 'real' ? 0 : 1,
                 account_list: accountList,
             });
+
+            if (typeof liveActiveBalance === 'number' && resolvedLoginId) {
+                this.syncAccountBalanceAcrossStores(resolvedLoginId, liveActiveBalance, resolvedCurrency);
+            }
 
             const isDemo = isDemoAccount(resolvedLoginId);
 
@@ -513,7 +624,7 @@ class APIBase {
                     loginid: resolvedLoginId,
                     currency: resolvedCurrency,
                     is_virtual: account_type === 'real' ? 0 : 1,
-                    balance: typeof balance?.balance === 'number' ? balance.balance : undefined,
+                    balance: liveActiveBalance,
                 },
             });
 
