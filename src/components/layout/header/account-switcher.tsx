@@ -21,6 +21,47 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const is_bot_running = run_panel?.is_running || api_base.is_running;
     const isSingleAccount = !accountList || accountList.length <= 1;
 
+    const getLiveBalance = useCallback(
+        (loginid?: string, fallbackBalance?: number | string) => {
+            const clientAny = client as any;
+            const fromAllBalances = loginid
+                ? clientAny?.all_accounts_balance?.accounts?.[loginid]?.balance
+                : undefined;
+            const fromClientAccounts = loginid
+                ? clientAny?.accounts?.[loginid]?.balance
+                : undefined;
+            const fromActiveClient =
+                loginid && loginid === clientAny?.loginid ? clientAny?.balance : undefined;
+
+            const raw =
+                fromAllBalances ??
+                fromClientAccounts ??
+                fromActiveClient ??
+                fallbackBalance ??
+                0;
+            const parsed = Number(String(raw).replace(/,/g, ''));
+            return Number.isFinite(parsed) ? parsed : 0;
+        },
+        [client]
+    );
+
+    const requestBalanceSync = useCallback(() => {
+        try {
+            const clientAny = client as any;
+            if (typeof clientAny?.fetchAllAccountsBalance === 'function') {
+                clientAny.fetchAllAccountsBalance();
+            }
+            if (typeof clientAny?.updateBalance === 'function') {
+                clientAny.updateBalance();
+            }
+            if (api_base?.api?.send) {
+                api_base.api.send({ balance: 1, subscribe: 1 }).catch(() => {});
+            }
+        } catch {
+            // Ignore transient socket errors
+        }
+    }, [client]);
+
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
             if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
@@ -40,34 +81,52 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
 
     const toggleDropdown = useCallback(() => {
         if (is_bot_running || isSingleAccount) return;
-        setIsOpen(prev => !prev);
-    }, [is_bot_running, isSingleAccount]);
+        setIsOpen(prev => {
+            const next = !prev;
+            if (next) {
+                requestBalanceSync();
+            }
+            return next;
+        });
+    }, [is_bot_running, isSingleAccount, requestBalanceSync]);
 
     const handleAccountSelect = useCallback(
-        (loginid: string) => {
+        async (loginid: string) => {
             localStorage.setItem('active_loginid', loginid);
-            client?.checkAndRegenerateWebSocket();
+            if (typeof (client as any)?.switchAccount === 'function') {
+                await (client as any).switchAccount(loginid);
+            } else {
+                await client?.checkAndRegenerateWebSocket?.();
+            }
+            requestBalanceSync();
             setIsOpen(false);
         },
-        [client]
+        [client, requestBalanceSync]
     );
 
     const formattedAccounts = useMemo(() => {
         if (!accountList) return [];
         return accountList
-            .map(account => ({
-                loginid: account.loginid,
-                currency: account.currency,
-                balance: addComma(Number(account.balance ?? 0).toFixed(getDecimalPlaces(account.currency))),
-                isVirtual: isDemoAccount(account.loginid),
-                isActive: account.loginid === activeLoginid,
-            }))
+            .map(account => {
+                const liveBal = getLiveBalance(account.loginid, account.balance);
+                return {
+                    loginid: account.loginid,
+                    currency: account.currency,
+                    balance: addComma(liveBal.toFixed(getDecimalPlaces(account.currency))),
+                    isVirtual: isDemoAccount(account.loginid),
+                    isActive: account.loginid === activeLoginid,
+                };
+            })
             .sort((a, b) => (a.isActive ? -1 : b.isActive ? 1 : 0));
-    }, [accountList, activeLoginid]);
+    }, [accountList, activeLoginid, getLiveBalance]);
 
     if (!activeAccount) return null;
 
     const { currency, isVirtual, balance } = activeAccount;
+    const currentLoginid = activeLoginid || (activeAccount as any).loginid;
+    const formattedActiveBalance = addComma(
+        getLiveBalance(currentLoginid, balance).toFixed(getDecimalPlaces(currency))
+    );
     const showChevron = !isSingleAccount && !is_bot_running;
 
     return (
@@ -93,7 +152,6 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                     }}
                     style={{ display: 'flex', alignItems: 'center', gap: '4px', paddingRight: '2px' }}
                 >
-                    {/* Main Account Badge with Clean Styled Background */}
                     <div
                         style={{
                             width: '28px',
@@ -113,7 +171,6 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                         {isVirtual ? '🧪' : 'USD'}
                     </div>
 
-                    {/* Content Stack */}
                     <div
                         className='acc-info__content'
                         style={{
@@ -168,14 +225,13 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                                     {!currency ? (
                                         <Localize i18n_default_text='No currency assigned' />
                                     ) : (
-                                        `${balance} ${getCurrencyDisplayCode(currency)}`
+                                        `${formattedActiveBalance} ${getCurrencyDisplayCode(currency)}`
                                     )}
                                 </p>
                             </div>
                         )}
                     </div>
 
-                    {/* Dropdown Chevron Arrow */}
                     {showChevron && (
                         <span
                             className={classNames('acc-info__select-arrow', {
@@ -197,7 +253,6 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                 </div>
             </AccountInfoWrapper>
 
-            {/* Dropdown Menu */}
             {isOpen && (
                 <div className='acc-dropdown' role='listbox'>
                     {formattedAccounts.map(account => (
@@ -219,7 +274,6 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                             }}
                             style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 12px' }}
                         >
-                            {/* Dropdown Badge with Clean Styled Background */}
                             <div
                                 style={{
                                     width: '28px',
