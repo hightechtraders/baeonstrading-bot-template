@@ -12,37 +12,51 @@ import { TAccountSwitcher } from './common/types';
 import AccountInfoWrapper from './account-info-wrapper';
 import './account-switcher.scss';
 
+const parseNumericBalance = (val: unknown): number | null => {
+    if (val === null || typeof val === 'undefined') return null;
+    const cleaned = String(val).replace(/,/g, '').trim();
+    if (!cleaned) return null;
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? num : null;
+};
+
 const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const [isOpen, setIsOpen] = useState(false);
+    const [streamedBalances, setStreamedBalances] = useState<Record<string, number>>({});
     const wrapperRef = useRef<HTMLDivElement>(null);
     const { accountList, activeLoginid } = useApiBase();
     const { client, run_panel } = useStore() ?? {};
 
     const is_bot_running = run_panel?.is_running || api_base.is_running;
     const isSingleAccount = !accountList || accountList.length <= 1;
+    const currentLoginid = activeLoginid || (activeAccount as any)?.loginid;
 
     const getLiveBalance = useCallback(
         (loginid?: string, fallbackBalance?: number | string) => {
             const clientAny = client as any;
-            const fromAllBalances = loginid
-                ? clientAny?.all_accounts_balance?.accounts?.[loginid]?.balance
-                : undefined;
-            const fromClientAccounts = loginid
-                ? clientAny?.accounts?.[loginid]?.balance
-                : undefined;
+            const fromStream = loginid ? streamedBalances[loginid] : undefined;
             const fromActiveClient =
-                loginid && loginid === clientAny?.loginid ? clientAny?.balance : undefined;
+                loginid && loginid === clientAny?.loginid
+                    ? parseNumericBalance(clientAny?.balance)
+                    : null;
+            const fromFallback = parseNumericBalance(fallbackBalance);
+            const fromClientAccounts = loginid
+                ? parseNumericBalance(clientAny?.accounts?.[loginid]?.balance)
+                : null;
+            const fromAllBalances = loginid
+                ? parseNumericBalance(clientAny?.all_accounts_balance?.accounts?.[loginid]?.balance)
+                : null;
 
-            const raw =
-                fromAllBalances ??
-                fromClientAccounts ??
+            return (
+                fromStream ??
                 fromActiveClient ??
-                fallbackBalance ??
-                0;
-            const parsed = Number(String(raw).replace(/,/g, ''));
-            return Number.isFinite(parsed) ? parsed : 0;
+                fromFallback ??
+                fromClientAccounts ??
+                fromAllBalances ??
+                0
+            );
         },
-        [client]
+        [client, streamedBalances]
     );
 
     const requestBalanceSync = useCallback(() => {
@@ -54,13 +68,66 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
             if (typeof clientAny?.updateBalance === 'function') {
                 clientAny.updateBalance();
             }
-            if (api_base?.api?.send) {
-                api_base.api.send({ balance: 1, subscribe: 1 }).catch(() => {});
+            if (typeof api_base?.api?.send === 'function') {
+                const req = api_base.api.send({ balance: 1, subscribe: 1 });
+                if (req && typeof req.catch === 'function') {
+                    req.catch(() => {});
+                }
             }
         } catch {
             // Ignore transient socket errors
         }
     }, [client]);
+
+    // Subscribe to live balance updates on active account & listen to WS/API balance responses
+    useEffect(() => {
+        if (!currentLoginid) return;
+
+        let isCancelled = false;
+        let subscription: { unsubscribe?: () => void } | null = null;
+
+        const handleBalancePayload = (data: any) => {
+            if (isCancelled || !data) return;
+            const balObj = data?.balance || data;
+            const balValue = parseNumericBalance(balObj?.balance);
+            const loginid = balObj?.loginid || currentLoginid;
+            if (balValue !== null && loginid) {
+                setStreamedBalances(prev =>
+                    prev[loginid] === balValue ? prev : { ...prev, [loginid]: balValue }
+                );
+            }
+        };
+
+        try {
+            const apiAny = api_base?.api as any;
+            if (typeof apiAny?.onMessage === 'function' && typeof apiAny?.onMessage().subscribe === 'function') {
+                subscription = apiAny.onMessage().subscribe((msg: any) => {
+                    if (msg?.msg_type === 'balance' && msg?.balance) {
+                        handleBalancePayload(msg.balance);
+                    }
+                });
+            }
+            if (typeof apiAny?.send === 'function') {
+                const req = apiAny.send({ balance: 1, subscribe: 1 });
+                if (req && typeof req.then === 'function') {
+                    req.then((res: any) => {
+                        if (res?.balance) handleBalancePayload(res.balance);
+                    }).catch(() => {});
+                }
+            }
+        } catch {
+            // Ignore subscription errors while socket initializes
+        }
+
+        return () => {
+            isCancelled = true;
+            try {
+                subscription?.unsubscribe?.();
+            } catch {
+                // Ignore cleanup errors
+            }
+        };
+    }, [currentLoginid]);
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -123,7 +190,6 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     if (!activeAccount) return null;
 
     const { currency, isVirtual, balance } = activeAccount;
-    const currentLoginid = activeLoginid || (activeAccount as any).loginid;
     const formattedActiveBalance = addComma(
         getLiveBalance(currentLoginid, balance).toFixed(getDecimalPlaces(currency))
     );
