@@ -44,6 +44,7 @@ const globalTickBuffers: Record<string, number[]> = {};
 const globalPipSizes: Record<string, number> = {};
 const subscribedSymbols = new Set<string>();
 const lastTickTime: Record<string, number> = {};
+const globalTickIntervals: Record<string, number[]> = {};
 let activeSocket: WebSocket | null = null;
 let isPoolBootstrapped = false;
 
@@ -59,14 +60,38 @@ const computeInstantEstimate = (stakeVal: number, winningDigits: number, currenc
   return `~+${estProfit.toFixed(2)} ${currency}`;
 };
 
+// Helper: computes zone percentage over a given slice of digits
+const computeZonePct = (slice: number[], targetDigits: number[]): number => {
+  if (!slice.length) return 30;
+  let hits = 0;
+  for (const d of slice) {
+    if (targetDigits.includes(d)) hits++;
+  }
+  return Number(((hits / slice.length) * 100).toFixed(1));
+};
+
+// Helper: checks if cursor tick cadence is calm/steady (not whipping rapidly)
+const isCursorPaceCalm = (symbol?: string): { calm: boolean; avgMs: number } => {
+  if (!symbol || !globalTickIntervals[symbol] || globalTickIntervals[symbol].length < 3) {
+    return { calm: true, avgMs: 1000 };
+  }
+  const intervals = globalTickIntervals[symbol];
+  const avgMs = Math.round(intervals.reduce((a, b) => a + b, 0) / intervals.length);
+  return { calm: avgMs >= 820, avgMs };
+};
+
 // Evaluates whether any cached index currently meets the calibrated skew & streak criteria
 const checkMarketAvailability = (
   digits: number[],
-  preset: StrategyPreset
+  preset: StrategyPreset,
+  symbol?: string
 ): MarketAvailability => {
   if (digits.length < 30) return { status: 'BLOCKED', side: null, digit: null };
 
   const slice100 = digits.slice(-100);
+  const slice20 = digits.slice(-20);
+  const prevSlice100 = digits.slice(-105, -5);
+
   const counts = new Array(10).fill(0);
   slice100.forEach(d => {
     if (d >= 0 && d <= 9) counts[d]++;
@@ -90,27 +115,36 @@ const checkMarketAvailability = (
   if (preset === 'OVER_2_UNDER_7_RED_CURSOR') {
     const lowZoneSkew = sumPct([0, 1, 2]);
     const highZoneSkew = sumPct([7, 8, 9]);
+    const recent20LowSkew = computeZonePct(slice20, [0, 1, 2]);
+    const recent20HighSkew = computeZonePct(slice20, [7, 8, 9]);
 
-    if (lowZoneSkew <= 28) {
-      const ready =
-        lowZoneSkew >= 20 &&
-        d3 !== undefined &&
-        prev !== undefined &&
-        curr !== undefined &&
-        d3 >= 3 &&
-        prev >= 3 &&
-        curr >= 3;
+    const prevLowSkew = prevSlice100.length >= 30 ? computeZonePct(prevSlice100, [0, 1, 2]) : lowZoneSkew;
+    const prevHighSkew = prevSlice100.length >= 30 ? computeZonePct(prevSlice100, [7, 8, 9]) : highZoneSkew;
+
+    const lowSkewNotRebounding = lowZoneSkew - prevLowSkew < 3;
+    const highSkewNotRebounding = highZoneSkew - prevHighSkew < 3;
+    const { calm } = isCursorPaceCalm(symbol);
+
+    const twoAboveTwo = prev !== undefined && curr !== undefined && prev >= 3 && curr >= 3;
+    const twoBelowSeven = prev !== undefined && curr !== undefined && prev <= 6 && curr <= 6;
+
+    // 1. Standard 100-tick playable window (16% - 28%)
+    const low100Open = lowZoneSkew <= 28;
+    const high100Open = highZoneSkew <= 28;
+
+    // 2. Early 20-tick cool-down detector (catches cool-downs while 100-tick is still 28.1% - 35%)
+    const low20EarlyCool = lowZoneSkew > 28 && lowZoneSkew <= 35 && recent20LowSkew <= 20;
+    const high20EarlyCool = highZoneSkew > 28 && highZoneSkew <= 35 && recent20HighSkew <= 20;
+
+    if (low100Open || low20EarlyCool) {
+      const skewInSweetSpot = (low100Open && lowZoneSkew >= 16) || low20EarlyCool;
+      const ready = skewInSweetSpot && twoAboveTwo && lowSkewNotRebounding && calm;
       return { status: ready ? 'READY' : 'ARMED', side: 'OVER', digit: 2 };
     }
-    if (highZoneSkew <= 28) {
-      const ready =
-        highZoneSkew >= 20 &&
-        d3 !== undefined &&
-        prev !== undefined &&
-        curr !== undefined &&
-        d3 <= 6 &&
-        prev <= 6 &&
-        curr <= 6;
+
+    if (high100Open || high20EarlyCool) {
+      const skewInSweetSpot = (high100Open && highZoneSkew >= 16) || high20EarlyCool;
+      const ready = skewInSweetSpot && twoBelowSeven && highSkewNotRebounding && calm;
       return { status: ready ? 'READY' : 'ARMED', side: 'UNDER', digit: 7 };
     }
   }
@@ -154,9 +188,18 @@ const handleManualSocketMessage = (event: MessageEvent) => {
       const pip = globalPipSizes[sym] ?? 2;
       const digit = extractLastDigit(data.tick.quote, pip);
 
+      const now = Date.now();
+      if (lastTickTime[sym]) {
+        const delta = now - lastTickTime[sym];
+        if (delta > 150 && delta < 5000) {
+          if (!globalTickIntervals[sym]) globalTickIntervals[sym] = [];
+          globalTickIntervals[sym] = [...globalTickIntervals[sym].slice(-5), delta];
+        }
+      }
+
       if (!globalTickBuffers[sym]) globalTickBuffers[sym] = [];
       globalTickBuffers[sym] = [...globalTickBuffers[sym].slice(-999), digit];
-      lastTickTime[sym] = Date.now();
+      lastTickTime[sym] = now;
       subscribedSymbols.add(sym);
 
       if (typeof window !== 'undefined') {
@@ -426,7 +469,7 @@ export function useManualMultiStream(
     return { digit, percent, trend };
   });
 
-  // 4. Evaluate strategy entry rules (Calibrated Streak + 100-Tick Distribution Skew)
+  // 4. Evaluate strategy entry rules (Calibrated Streak + 100-Tick & 20-Tick Distribution Skew)
   const evaluateSignal = (): StrategySignal => {
     if (cooldownTicksRemaining > 0) {
       return {
@@ -533,48 +576,67 @@ export function useManualMultiStream(
     // STRATEGY 2: RED RING + SKEW — Over 2 / Under 7
     // =========================================================================
     if (preset === 'OVER_2_UNDER_7_RED_CURSOR' && (targetDigit === 7 || targetDigit === 2)) {
-      const highZoneSkew = sumPct([7, 8, 9]); // Baseline 30%, sweet spot 20% to <= 28%
-      const lowZoneSkew = sumPct([0, 1, 2]); // Baseline 30%, sweet spot 20% to <= 28%
-      const highZoneCold = highZoneSkew <= 28;
-      const lowZoneCold = lowZoneSkew <= 28;
+      const highZoneSkew = sumPct([7, 8, 9]); // Baseline 30%, sweet spot 16% to <= 28%
+      const lowZoneSkew = sumPct([0, 1, 2]); // Baseline 30%, sweet spot 16% to <= 28%
 
-      const threeBelowSevenCluster =
-        d3 !== undefined &&
-        prev !== undefined &&
-        curr !== undefined &&
-        d3 <= 6 &&
-        prev <= 6 &&
-        curr <= 6;
+      const slice20 = fullBuffer.slice(-20);
+      const recent20HighSkew = computeZonePct(slice20, [7, 8, 9]);
+      const recent20LowSkew = computeZonePct(slice20, [0, 1, 2]);
 
-      const threeAboveTwoCluster =
-        d3 !== undefined &&
-        prev !== undefined &&
-        curr !== undefined &&
-        d3 >= 3 &&
-        prev >= 3 &&
-        curr >= 3;
+      const prevSlice100 = fullBuffer.slice(-105, -5);
+      const prevHighSkew =
+        prevSlice100.length >= 30 ? computeZonePct(prevSlice100, [7, 8, 9]) : highZoneSkew;
+      const prevLowSkew =
+        prevSlice100.length >= 30 ? computeZonePct(prevSlice100, [0, 1, 2]) : lowZoneSkew;
+
+      const highNotRebounding = highZoneSkew - prevHighSkew < 3;
+      const lowNotRebounding = lowZoneSkew - prevLowSkew < 3;
+      const { calm, avgMs } = isCursorPaceCalm(activeSymbol);
+
+      const high100Open = highZoneSkew <= 28;
+      const low100Open = lowZoneSkew <= 28;
+
+      const high20EarlyCool = highZoneSkew > 28 && highZoneSkew <= 35 && recent20HighSkew <= 20;
+      const low20EarlyCool = lowZoneSkew > 28 && lowZoneSkew <= 35 && recent20LowSkew <= 20;
+
+      const twoBelowSeven = prev !== undefined && curr !== undefined && prev <= 6 && curr <= 6;
+      const twoAboveTwo = prev !== undefined && curr !== undefined && prev >= 3 && curr >= 3;
 
       if (targetDigit === 7) {
-        if (highZoneCold) {
-          if (highZoneSkew >= 20 && threeBelowSevenCluster) {
+        if (high100Open || high20EarlyCool) {
+          const skewInSweetSpot = (high100Open && highZoneSkew >= 16) || high20EarlyCool;
+          const modeTag = high20EarlyCool
+            ? `20-tick cool-down (${recent20HighSkew}% in [7-9])`
+            : `[7-9] skew ${highZoneSkew}%`;
+
+          if (skewInSweetSpot && twoBelowSeven && highNotRebounding && calm) {
             return {
               isReady: true,
               recommendedSide: 'UNDER',
               recommendedDigit: 7,
-              headline: `EXECUTE UNDER 7 NOW! [0-6] cluster (${d3}->${prev}->${curr}) + [7-9] skew ${highZoneSkew}%`,
-              subtext: 'Sweet-spot skew (20-28%) + below-7 cluster active',
+              headline: `EXECUTE UNDER 7 NOW! (${prev}->${curr}) + ${modeTag}`,
+              subtext: `Calm cursor (${avgMs}ms/tick) + below-7 window active`,
             };
           }
+
+          const holdReason = !calm
+            ? `Cursor fast (${avgMs}ms) — waiting for steady pace`
+            : !highNotRebounding
+            ? `[7-9] rebounding (${prevHighSkew}% -> ${highZoneSkew}%) — waiting to cool`
+            : !skewInSweetSpot
+            ? `[7-9] too low (${highZoneSkew}% < 16%) — snapback caution`
+            : `Waiting for 2 ticks <= 6 (Last: ${prev ?? '-'}->${curr ?? '-'})`;
+
           return {
             isReady: false,
             recommendedSide: 'UNDER',
             recommendedDigit: 7,
-            headline: `Armed UNDER 7 ([7-9] skew ${highZoneSkew}%). Waiting for 20-28% + 3 ticks <= 6 (Last: ${d3 ?? '-'}->${prev ?? '-'}->${curr ?? '-'})`,
-            subtext: `7: ${pct(7)}% | 8: ${pct(8)}% | 9: ${pct(9)}%`,
+            headline: `Armed UNDER 7 (${modeTag}). ${holdReason}`,
+            subtext: `7: ${pct(7)}% | 8: ${pct(8)}% | 9: ${pct(9)}% | Last-20 [7-9]: ${recent20HighSkew}%`,
           };
         }
 
-        if (lowZoneCold) {
+        if (low100Open || low20EarlyCool) {
           return {
             isReady: false,
             recommendedSide: 'OVER',
@@ -588,32 +650,46 @@ export function useManualMultiStream(
           isReady: false,
           recommendedSide: null,
           recommendedDigit: null,
-          headline: `Both Sides Blocked ([7-9]: ${highZoneSkew}% | [0-2]: ${lowZoneSkew}% — need <= 28%)`,
+          headline: `Both Sides Blocked ([7-9]: ${highZoneSkew}% | [0-2]: ${lowZoneSkew}% — Last-20 [7-9]: ${recent20HighSkew}%)`,
           subtext: 'Check Market Mode dropdown for OPEN indices',
         };
       }
 
       if (targetDigit === 2) {
-        if (lowZoneCold) {
-          if (lowZoneSkew >= 20 && threeAboveTwoCluster) {
+        if (low100Open || low20EarlyCool) {
+          const skewInSweetSpot = (low100Open && lowZoneSkew >= 16) || low20EarlyCool;
+          const modeTag = low20EarlyCool
+            ? `20-tick cool-down (${recent20LowSkew}% in [0-2])`
+            : `[0-2] skew ${lowZoneSkew}%`;
+
+          if (skewInSweetSpot && twoAboveTwo && lowNotRebounding && calm) {
             return {
               isReady: true,
               recommendedSide: 'OVER',
               recommendedDigit: 2,
-              headline: `EXECUTE OVER 2 NOW! [3-9] cluster (${d3}->${prev}->${curr}) + [0-2] skew ${lowZoneSkew}%`,
-              subtext: 'Sweet-spot skew (20-28%) + above-2 cluster active',
+              headline: `EXECUTE OVER 2 NOW! (${prev}->${curr}) + ${modeTag}`,
+              subtext: `Calm cursor (${avgMs}ms/tick) + above-2 window active`,
             };
           }
+
+          const holdReason = !calm
+            ? `Cursor fast (${avgMs}ms) — waiting for steady pace`
+            : !lowNotRebounding
+            ? `[0-2] rebounding (${prevLowSkew}% -> ${lowZoneSkew}%) — waiting to cool`
+            : !skewInSweetSpot
+            ? `[0-2] too low (${lowZoneSkew}% < 16%) — snapback caution`
+            : `Waiting for 2 ticks >= 3 (Last: ${prev ?? '-'}->${curr ?? '-'})`;
+
           return {
             isReady: false,
             recommendedSide: 'OVER',
             recommendedDigit: 2,
-            headline: `Armed OVER 2 ([0-2] skew ${lowZoneSkew}%). Waiting for 20-28% + 3 ticks >= 3 (Last: ${d3 ?? '-'}->${prev ?? '-'}->${curr ?? '-'})`,
-            subtext: `0: ${pct(0)}% | 1: ${pct(1)}% | 2: ${pct(2)}%`,
+            headline: `Armed OVER 2 (${modeTag}). ${holdReason}`,
+            subtext: `0: ${pct(0)}% | 1: ${pct(1)}% | 2: ${pct(2)}% | Last-20 [0-2]: ${recent20LowSkew}%`,
           };
         }
 
-        if (highZoneCold) {
+        if (high100Open || high20EarlyCool) {
           return {
             isReady: false,
             recommendedSide: 'UNDER',
@@ -627,7 +703,7 @@ export function useManualMultiStream(
           isReady: false,
           recommendedSide: null,
           recommendedDigit: null,
-          headline: `Both Sides Blocked ([0-2]: ${lowZoneSkew}% | [7-9]: ${highZoneSkew}% — need <= 28%)`,
+          headline: `Both Sides Blocked ([0-2]: ${lowZoneSkew}% | [7-9]: ${highZoneSkew}% — Last-20 [0-2]: ${recent20LowSkew}%)`,
           subtext: 'Check Market Mode dropdown for OPEN indices',
         };
       }
@@ -826,7 +902,7 @@ export function useManualMultiStream(
   // Scan all 10 cached buffers so the Market Dropdown can highlight open/ready markets
   const marketStatuses: Record<string, MarketAvailability> = {};
   for (const sym of ALL_MANUAL_SYMBOLS) {
-    marketStatuses[sym] = checkMarketAvailability(globalTickBuffers[sym] || [], preset);
+    marketStatuses[sym] = checkMarketAvailability(globalTickBuffers[sym] || [], preset, sym);
   }
 
   return {
