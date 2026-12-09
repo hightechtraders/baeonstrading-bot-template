@@ -88,12 +88,29 @@ const checkMarketAvailability = (
   }
 
   if (preset === 'OVER_2_UNDER_7_RED_CURSOR') {
-    if (sumPct([0, 1, 2]) <= 28) {
-      const ready = [0, 1, 2].includes(prev) && [0, 1, 2].includes(curr);
+    const lowZoneSkew = sumPct([0, 1, 2]);
+    const highZoneSkew = sumPct([7, 8, 9]);
+
+    if (lowZoneSkew <= 28) {
+      const ready =
+        lowZoneSkew >= 20 &&
+        d3 !== undefined &&
+        prev !== undefined &&
+        curr !== undefined &&
+        d3 >= 3 &&
+        prev >= 3 &&
+        curr >= 3;
       return { status: ready ? 'READY' : 'ARMED', side: 'OVER', digit: 2 };
     }
-    if (sumPct([7, 8, 9]) <= 28) {
-      const ready = [7, 8, 9].includes(prev) && [7, 8, 9].includes(curr);
+    if (highZoneSkew <= 28) {
+      const ready =
+        highZoneSkew >= 20 &&
+        d3 !== undefined &&
+        prev !== undefined &&
+        curr !== undefined &&
+        d3 <= 6 &&
+        prev <= 6 &&
+        curr <= 6;
       return { status: ready ? 'READY' : 'ARMED', side: 'UNDER', digit: 7 };
     }
   }
@@ -516,39 +533,43 @@ export function useManualMultiStream(
     // STRATEGY 2: RED RING + SKEW — Over 2 / Under 7
     // =========================================================================
     if (preset === 'OVER_2_UNDER_7_RED_CURSOR' && (targetDigit === 7 || targetDigit === 2)) {
-      const highZoneSkew = sumPct([7, 8, 9]); // Baseline 30%, calibrated <= 28%
-      const lowZoneSkew = sumPct([0, 1, 2]); // Baseline 30%, calibrated <= 28%
+      const highZoneSkew = sumPct([7, 8, 9]); // Baseline 30%, sweet spot 20% to <= 28%
+      const lowZoneSkew = sumPct([0, 1, 2]); // Baseline 30%, sweet spot 20% to <= 28%
       const highZoneCold = highZoneSkew <= 28;
       const lowZoneCold = lowZoneSkew <= 28;
 
-      const twoUpperHits =
+      const threeBelowSevenCluster =
+        d3 !== undefined &&
         prev !== undefined &&
         curr !== undefined &&
-        [7, 8, 9].includes(prev) &&
-        [7, 8, 9].includes(curr);
+        d3 <= 6 &&
+        prev <= 6 &&
+        curr <= 6;
 
-      const twoLowerHits =
+      const threeAboveTwoCluster =
+        d3 !== undefined &&
         prev !== undefined &&
         curr !== undefined &&
-        [0, 1, 2].includes(prev) &&
-        [0, 1, 2].includes(curr);
+        d3 >= 3 &&
+        prev >= 3 &&
+        curr >= 3;
 
       if (targetDigit === 7) {
         if (highZoneCold) {
-          if (twoUpperHits) {
+          if (highZoneSkew >= 20 && threeBelowSevenCluster) {
             return {
               isReady: true,
               recommendedSide: 'UNDER',
               recommendedDigit: 7,
-              headline: `EXECUTE UNDER 7 NOW! 2x hits (${prev} -> ${curr}) + [7-9] skew ${highZoneSkew}%`,
-              subtext: 'Cumulative skew <= 28% + 2-hit trigger confirmed',
+              headline: `EXECUTE UNDER 7 NOW! [0-6] cluster (${d3}->${prev}->${curr}) + [7-9] skew ${highZoneSkew}%`,
+              subtext: 'Sweet-spot skew (20-28%) + below-7 cluster active',
             };
           }
           return {
             isReady: false,
             recommendedSide: 'UNDER',
             recommendedDigit: 7,
-            headline: `Armed UNDER 7 ([7-9] skew ${highZoneSkew}% <= 28%). Waiting for 2 hits in [7, 8, 9] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
+            headline: `Armed UNDER 7 ([7-9] skew ${highZoneSkew}%). Waiting for 20-28% + 3 ticks <= 6 (Last: ${d3 ?? '-'}->${prev ?? '-'}->${curr ?? '-'})`,
             subtext: `7: ${pct(7)}% | 8: ${pct(8)}% | 9: ${pct(9)}%`,
           };
         }
@@ -574,20 +595,20 @@ export function useManualMultiStream(
 
       if (targetDigit === 2) {
         if (lowZoneCold) {
-          if (twoLowerHits) {
+          if (lowZoneSkew >= 20 && threeAboveTwoCluster) {
             return {
               isReady: true,
               recommendedSide: 'OVER',
               recommendedDigit: 2,
-              headline: `EXECUTE OVER 2 NOW! 2x hits (${prev} -> ${curr}) + [0-2] skew ${lowZoneSkew}%`,
-              subtext: 'Cumulative skew <= 28% + 2-hit trigger confirmed',
+              headline: `EXECUTE OVER 2 NOW! [3-9] cluster (${d3}->${prev}->${curr}) + [0-2] skew ${lowZoneSkew}%`,
+              subtext: 'Sweet-spot skew (20-28%) + above-2 cluster active',
             };
           }
           return {
             isReady: false,
             recommendedSide: 'OVER',
             recommendedDigit: 2,
-            headline: `Armed OVER 2 ([0-2] skew ${lowZoneSkew}% <= 28%). Waiting for 2 hits in [0, 1, 2] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
+            headline: `Armed OVER 2 ([0-2] skew ${lowZoneSkew}%). Waiting for 20-28% + 3 ticks >= 3 (Last: ${d3 ?? '-'}->${prev ?? '-'}->${curr ?? '-'})`,
             subtext: `0: ${pct(0)}% | 1: ${pct(1)}% | 2: ${pct(2)}%`,
           };
         }
