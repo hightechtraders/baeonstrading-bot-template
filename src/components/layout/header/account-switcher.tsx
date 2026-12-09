@@ -20,6 +20,23 @@ const parseNumericBalance = (val: unknown): number | null => {
     return Number.isFinite(num) ? num : null;
 };
 
+const extractBalanceMap = (source: any): Record<string, number> => {
+    const map: Record<string, number> = {};
+    if (!source || typeof source !== 'object') return map;
+
+    for (const [id, info] of Object.entries(source)) {
+        if (!id) continue;
+        if (info && typeof info === 'object' && 'balance' in info) {
+            const parsed = parseNumericBalance((info as any).balance);
+            if (parsed !== null) map[id] = parsed;
+        } else {
+            const parsed = parseNumericBalance(info);
+            if (parsed !== null) map[id] = parsed;
+        }
+    }
+    return map;
+};
+
 const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const [isOpen, setIsOpen] = useState(false);
     const [streamedBalances, setStreamedBalances] = useState<Record<string, number>>({});
@@ -31,7 +48,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const isSingleAccount = !accountList || accountList.length <= 1;
     const currentLoginid = activeLoginid || (activeAccount as any)?.loginid;
 
-    const mergeBalances = useCallback((updates: Record<string, number | null | undefined>) => {
+    const mergeBalances = useCallback((updates: Record<string, unknown>) => {
         setStreamedBalances(prev => {
             let changed = false;
             const next = { ...prev };
@@ -47,10 +64,11 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         });
     }, []);
 
-    // Sync initial & store-level balances across all known accounts immediately
+    // Sync store/hook balances across all known accounts whenever they change
     useEffect(() => {
         const clientAny = client as any;
-        const updates: Record<string, number | null | undefined> = {};
+        const activeAccAny = activeAccount as any;
+        const updates: Record<string, unknown> = {};
 
         (accountList || []).forEach(acc => {
             if (acc?.loginid) {
@@ -58,29 +76,19 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
             }
         });
 
-        if (clientAny?.accounts && typeof clientAny.accounts === 'object') {
-            Object.entries(clientAny.accounts).forEach(([id, accData]: [string, any]) => {
-                if (accData && typeof accData === 'object' && 'balance' in accData) {
-                    updates[id] = accData.balance;
-                }
-            });
-        }
+        Object.assign(updates, extractBalanceMap(clientAny?.accounts));
+        Object.assign(updates, extractBalanceMap(clientAny?.all_accounts_balance?.accounts));
 
-        const allAccMap = clientAny?.all_accounts_balance?.accounts;
-        if (allAccMap && typeof allAccMap === 'object') {
-            Object.entries(allAccMap).forEach(([id, accData]: [string, any]) => {
-                if (accData && typeof accData === 'object' && 'balance' in accData) {
-                    updates[id] = accData.balance;
-                }
-            });
+        if (clientAny?.loginid && typeof clientAny?.balance !== 'undefined') {
+            updates[clientAny.loginid] = clientAny.balance;
         }
 
         if (currentLoginid && typeof clientAny?.balance !== 'undefined') {
             updates[currentLoginid] = clientAny.balance;
         }
 
-        if ((activeAccount as any)?.loginid && typeof (activeAccount as any)?.balance !== 'undefined') {
-            updates[(activeAccount as any).loginid] = (activeAccount as any).balance;
+        if (activeAccAny?.loginid && typeof activeAccAny?.balance !== 'undefined') {
+            updates[activeAccAny.loginid] = activeAccAny.balance;
         }
 
         mergeBalances(updates);
@@ -89,79 +97,112 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const getLiveBalance = useCallback(
         (loginid?: string, fallbackBalance?: number | string) => {
             const clientAny = client as any;
+            const activeAccAny = activeAccount as any;
+
             const fromStream = loginid ? streamedBalances[loginid] : undefined;
             const fromActiveClient =
-                loginid && loginid === clientAny?.loginid
+                loginid && loginid === (clientAny?.loginid || currentLoginid)
                     ? parseNumericBalance(clientAny?.balance)
                     : null;
-            const fromFallback = parseNumericBalance(fallbackBalance);
+            const fromActiveProp =
+                loginid && loginid === activeAccAny?.loginid
+                    ? parseNumericBalance(activeAccAny?.balance)
+                    : null;
             const fromClientAccounts = loginid
                 ? parseNumericBalance(clientAny?.accounts?.[loginid]?.balance)
                 : null;
             const fromAllBalances = loginid
                 ? parseNumericBalance(clientAny?.all_accounts_balance?.accounts?.[loginid]?.balance)
                 : null;
+            const fromFallback = parseNumericBalance(fallbackBalance);
 
             return (
                 fromStream ??
                 fromActiveClient ??
-                fromFallback ??
+                fromActiveProp ??
                 fromClientAccounts ??
                 fromAllBalances ??
+                fromFallback ??
                 0
             );
         },
-        [client, streamedBalances]
+        [activeAccount, client, currentLoginid, streamedBalances]
     );
 
-    const requestBalanceSync = useCallback(() => {
-        try {
-            const clientAny = client as any;
-            if (typeof clientAny?.fetchAllAccountsBalance === 'function') {
-                const res = clientAny.fetchAllAccountsBalance();
-                if (res && typeof res.then === 'function') {
-                    res.then((data: any) => {
-                        const accMap = data?.all_accounts_balance?.accounts || data?.accounts;
-                        if (accMap && typeof accMap === 'object') {
-                            const mapUpdates: Record<string, any> = {};
-                            Object.entries(accMap).forEach(([id, info]: [string, any]) => {
-                                if (info && 'balance' in info) mapUpdates[id] = info.balance;
-                            });
-                            mergeBalances(mapUpdates);
-                        }
-                    }).catch(() => {});
-                }
-            }
-            if (typeof clientAny?.updateBalance === 'function') {
-                clientAny.updateBalance();
-            }
-            if (typeof api_base?.api?.send === 'function') {
-                const req = api_base.api.send({ balance: 1, subscribe: 1 });
-                if (req && typeof req.then === 'function') {
-                    req.then((res: any) => {
-                        if (res?.balance) {
-                            mergeBalances({
-                                [res.balance.loginid || currentLoginid]: res.balance.balance,
-                            });
-                        }
-                    }).catch(() => {});
-                }
-            }
-        } catch {
-            // Ignore transient socket errors
-        }
-    }, [client, currentLoginid, mergeBalances]);
+    const requestBalanceSync = useCallback(
+        (targetLoginid?: string) => {
+            const loginidToSync = targetLoginid || currentLoginid;
+            try {
+                const clientAny = client as any;
+                const apiAny = api_base?.api as any;
 
-    // Subscribe to live balance updates on active account & listen to WS/API balance responses
+                if (typeof clientAny?.fetchAllAccountsBalance === 'function') {
+                    const req = clientAny.fetchAllAccountsBalance();
+                    if (req && typeof req.then === 'function') {
+                        req.then((data: any) => {
+                            const map = {
+                                ...extractBalanceMap(data?.all_accounts_balance?.accounts),
+                                ...extractBalanceMap(data?.accounts),
+                            };
+                            if (Object.keys(map).length > 0) {
+                                mergeBalances(map);
+                            }
+                        }).catch(() => {});
+                    }
+                }
+
+                if (typeof clientAny?.updateBalance === 'function') {
+                    clientAny.updateBalance();
+                }
+
+                if (typeof apiAny?.send === 'function') {
+                    // Request balances across all accounts when supported, plus active account stream
+                    const allReq = apiAny.send({ balance: 1, account: 'all', subscribe: 1 });
+                    if (allReq && typeof allReq.then === 'function') {
+                        allReq.then((res: any) => {
+                            const multiMap = extractBalanceMap(res?.balance?.accounts);
+                            if (Object.keys(multiMap).length > 0) {
+                                mergeBalances(multiMap);
+                            } else if (res?.balance) {
+                                const id = res.balance.loginid || loginidToSync;
+                                if (id) mergeBalances({ [id]: res.balance.balance });
+                            }
+                        }).catch(() => {
+                            // Fallback for APIs that reject account: 'all'
+                            const activeReq = apiAny.send({ balance: 1, subscribe: 1 });
+                            if (activeReq && typeof activeReq.then === 'function') {
+                                activeReq.then((res: any) => {
+                                    if (res?.balance) {
+                                        const id = res.balance.loginid || loginidToSync;
+                                        if (id) mergeBalances({ [id]: res.balance.balance });
+                                    }
+                                }).catch(() => {});
+                            }
+                        });
+                    }
+                }
+            } catch {
+                // Ignore transient socket errors
+            }
+        },
+        [client, currentLoginid, mergeBalances]
+    );
+
+    // Listen to incoming WebSocket balance/authorize payloads and subscribe on active login change
     useEffect(() => {
         if (!currentLoginid) return;
 
         let isCancelled = false;
         let subscription: { unsubscribe?: () => void } | null = null;
 
-        const handleBalancePayload = (data: any) => {
-            if (isCancelled || !data) return;
-            const balObj = data?.balance || data;
+        const handleBalancePayload = (payload: any) => {
+            if (isCancelled || !payload) return;
+
+            if (payload?.accounts && typeof payload.accounts === 'object') {
+                mergeBalances(extractBalanceMap(payload.accounts));
+            }
+
+            const balObj = payload?.balance || payload;
             const balValue = parseNumericBalance(balObj?.balance);
             const loginid = balObj?.loginid || currentLoginid;
             if (balValue !== null && loginid) {
@@ -176,19 +217,26 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                     if (isCancelled || !msg) return;
                     if (msg?.msg_type === 'balance' && msg?.balance) {
                         handleBalancePayload(msg.balance);
-                    } else if (msg?.authorize?.balance !== undefined && msg?.authorize?.loginid) {
-                        mergeBalances({ [msg.authorize.loginid]: msg.authorize.balance });
+                    } else if (msg?.authorize?.loginid) {
+                        const authUpdates: Record<string, unknown> = {};
+                        if (msg.authorize.balance !== undefined) {
+                            authUpdates[msg.authorize.loginid] = msg.authorize.balance;
+                        }
+                        if (msg.authorize.account_list && Array.isArray(msg.authorize.account_list)) {
+                            for (const acc of msg.authorize.account_list) {
+                                if (acc?.loginid && acc?.balance !== undefined) {
+                                    authUpdates[acc.loginid] = acc.balance;
+                                }
+                            }
+                        }
+                        if (Object.keys(authUpdates).length > 0) {
+                            mergeBalances(authUpdates);
+                        }
                     }
                 });
             }
-            if (typeof apiAny?.send === 'function') {
-                const req = apiAny.send({ balance: 1, subscribe: 1 });
-                if (req && typeof req.then === 'function') {
-                    req.then((res: any) => {
-                        if (res?.balance) handleBalancePayload(res.balance);
-                    }).catch(() => {});
-                }
-            }
+
+            requestBalanceSync(currentLoginid);
         } catch {
             // Ignore subscription errors while socket initializes
         }
@@ -201,7 +249,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                 // Ignore cleanup errors
             }
         };
-    }, [currentLoginid, mergeBalances]);
+    }, [currentLoginid, mergeBalances, requestBalanceSync]);
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -225,41 +273,77 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         const nextOpen = !isOpen;
         setIsOpen(nextOpen);
         if (nextOpen) {
-            requestBalanceSync();
+            requestBalanceSync(currentLoginid);
         }
-    }, [is_bot_running, isSingleAccount, isOpen, requestBalanceSync]);
+    }, [is_bot_running, isSingleAccount, isOpen, requestBalanceSync, currentLoginid]);
 
     const handleAccountSelect = useCallback(
         async (loginid: string) => {
             localStorage.setItem('active_loginid', loginid);
-            if (typeof (client as any)?.switchAccount === 'function') {
-                await (client as any).switchAccount(loginid);
+
+            // Seed any already-known balance for this loginid right away
+            const clientAny = client as any;
+            const immediateSeed =
+                clientAny?.accounts?.[loginid]?.balance ??
+                clientAny?.all_accounts_balance?.accounts?.[loginid]?.balance;
+            if (immediateSeed !== undefined) {
+                mergeBalances({ [loginid]: immediateSeed });
+            }
+
+            if (typeof clientAny?.switchAccount === 'function') {
+                await clientAny.switchAccount(loginid);
             } else {
                 await client?.checkAndRegenerateWebSocket?.();
             }
-            requestBalanceSync();
+
+            if (typeof clientAny?.balance !== 'undefined') {
+                mergeBalances({ [loginid]: clientAny.balance });
+            }
+
+            requestBalanceSync(loginid);
             setIsOpen(false);
         },
-        [client, requestBalanceSync]
+        [client, mergeBalances, requestBalanceSync]
     );
 
     if (!activeAccount) return null;
 
     const { currency, isVirtual, balance } = activeAccount;
+    const effectiveActiveLoginid = currentLoginid || (activeAccount as any)?.loginid;
     const formattedActiveBalance = addComma(
-        getLiveBalance(currentLoginid, balance).toFixed(getDecimalPlaces(currency))
+        getLiveBalance(effectiveActiveLoginid, balance).toFixed(getDecimalPlaces(currency))
     );
     const showChevron = !isSingleAccount && !is_bot_running;
 
-    const formattedAccounts = (accountList || [])
+    // Ensure every account in accountList (and currentLoginid if missing) is represented with fresh balance
+    const baseList = Array.isArray(accountList) && accountList.length > 0 ? accountList : [activeAccount];
+    const hasCurrentInList = baseList.some(acc => acc?.loginid === effectiveActiveLoginid);
+    const mergedSourceList = hasCurrentInList
+        ? baseList
+        : [
+              ...baseList,
+              {
+                  loginid: effectiveActiveLoginid,
+                  currency,
+                  balance,
+                  isVirtual,
+              },
+          ];
+
+    const formattedAccounts = mergedSourceList
+        .filter(account => Boolean(account?.loginid))
         .map(account => {
-            const liveBal = getLiveBalance(account.loginid, account.balance);
+            const isCurrent = account.loginid === effectiveActiveLoginid;
+            const accCurrency = isCurrent ? currency || account.currency : account.currency;
+            const fallbackBal = isCurrent ? balance ?? account.balance : account.balance;
+            const liveBal = getLiveBalance(account.loginid, fallbackBal);
+
             return {
                 loginid: account.loginid,
-                currency: account.currency,
-                balance: addComma(liveBal.toFixed(getDecimalPlaces(account.currency))),
-                isVirtual: isDemoAccount(account.loginid),
-                isActive: account.loginid === activeLoginid,
+                currency: accCurrency,
+                balance: addComma(liveBal.toFixed(getDecimalPlaces(accCurrency))),
+                isVirtual: typeof account.isVirtual === 'boolean' ? account.isVirtual : isDemoAccount(account.loginid),
+                isActive: isCurrent,
             };
         })
         .sort((a, b) => (a.isActive ? -1 : b.isActive ? 1 : 0));
