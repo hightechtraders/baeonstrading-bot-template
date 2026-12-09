@@ -37,9 +37,35 @@ const extractBalanceMap = (source: any): Record<string, number> => {
     return map;
 };
 
+const readCachedAccountDetailsMap = (): Record<string, number> => {
+    const map: Record<string, number> = {};
+    try {
+        const raw = localStorage.getItem('client_account_details');
+        if (!raw) return map;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+            for (const item of parsed) {
+                if (item?.loginid) {
+                    const num = parseNumericBalance(item.balance);
+                    if (num !== null) map[item.loginid] = num;
+                }
+            }
+        }
+    } catch {
+        // Ignore storage errors
+    }
+    return map;
+};
+
+type TMergeOptions = {
+    preferExistingStream?: boolean;
+};
+
 const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const [isOpen, setIsOpen] = useState(false);
-    const [streamedBalances, setStreamedBalances] = useState<Record<string, number>>({});
+    const [streamedBalances, setStreamedBalances] = useState<Record<string, number>>(() =>
+        readCachedAccountDetailsMap()
+    );
     const wrapperRef = useRef<HTMLDivElement>(null);
     const { accountList, activeLoginid } = useApiBase();
     const { client, run_panel } = useStore() ?? {};
@@ -48,12 +74,14 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const isSingleAccount = !accountList || accountList.length <= 1;
     const currentLoginid = activeLoginid || (activeAccount as any)?.loginid;
 
-    const mergeBalances = useCallback((updates: Record<string, unknown>) => {
+    const mergeBalances = useCallback((updates: Record<string, unknown>, options?: TMergeOptions) => {
+        const preferExistingStream = options?.preferExistingStream ?? false;
         setStreamedBalances(prev => {
             let changed = false;
             const next = { ...prev };
             for (const [id, rawVal] of Object.entries(updates)) {
                 if (!id) continue;
+                if (preferExistingStream && typeof prev[id] === 'number') continue;
                 const parsed = parseNumericBalance(rawVal);
                 if (parsed !== null && next[id] !== parsed) {
                     next[id] = parsed;
@@ -64,11 +92,13 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         });
     }, []);
 
-    // Sync store/hook balances across all known accounts whenever they change
+    // Seed store/hook/cached balances without overwriting newer live streamed balances
     useEffect(() => {
         const clientAny = client as any;
         const activeAccAny = activeAccount as any;
-        const updates: Record<string, unknown> = {};
+        const updates: Record<string, unknown> = {
+            ...readCachedAccountDetailsMap(),
+        };
 
         (accountList || []).forEach(acc => {
             if (acc?.loginid) {
@@ -91,15 +121,17 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
             updates[activeAccAny.loginid] = activeAccAny.balance;
         }
 
-        mergeBalances(updates);
+        mergeBalances(updates, { preferExistingStream: true });
     }, [accountList, activeAccount, client, currentLoginid, mergeBalances]);
 
     const getLiveBalance = useCallback(
         (loginid?: string, fallbackBalance?: number | string) => {
             const clientAny = client as any;
             const activeAccAny = activeAccount as any;
+            const cachedMap = readCachedAccountDetailsMap();
 
             const fromStream = loginid ? streamedBalances[loginid] : undefined;
+            const fromCachedDetails = loginid ? cachedMap[loginid] : undefined;
             const fromActiveClient =
                 loginid && loginid === (clientAny?.loginid || currentLoginid)
                     ? parseNumericBalance(clientAny?.balance)
@@ -118,6 +150,7 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
 
             return (
                 fromStream ??
+                fromCachedDetails ??
                 fromActiveClient ??
                 fromActiveProp ??
                 fromClientAccounts ??
@@ -132,6 +165,8 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     const requestBalanceSync = useCallback(
         (targetLoginid?: string) => {
             const loginidToSync = targetLoginid || currentLoginid;
+            mergeBalances(readCachedAccountDetailsMap());
+
             try {
                 const clientAny = client as any;
                 const apiAny = api_base?.api as any;
@@ -156,7 +191,6 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                 }
 
                 if (typeof apiAny?.send === 'function') {
-                    // Request balances across all accounts when supported, plus active account stream
                     const allReq = apiAny.send({ balance: 1, account: 'all', subscribe: 1 });
                     if (allReq && typeof allReq.then === 'function') {
                         allReq.then((res: any) => {
@@ -168,7 +202,6 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
                                 if (id) mergeBalances({ [id]: res.balance.balance });
                             }
                         }).catch(() => {
-                            // Fallback for APIs that reject account: 'all'
                             const activeReq = apiAny.send({ balance: 1, subscribe: 1 });
                             if (activeReq && typeof activeReq.then === 'function') {
                                 activeReq.then((res: any) => {
@@ -281,23 +314,24 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
         async (loginid: string) => {
             localStorage.setItem('active_loginid', loginid);
 
-            // Seed any already-known balance for this loginid right away
             const clientAny = client as any;
-            const immediateSeed =
-                clientAny?.accounts?.[loginid]?.balance ??
-                clientAny?.all_accounts_balance?.accounts?.[loginid]?.balance;
-            if (immediateSeed !== undefined) {
-                mergeBalances({ [loginid]: immediateSeed });
-            }
-
             if (typeof clientAny?.switchAccount === 'function') {
                 await clientAny.switchAccount(loginid);
             } else {
                 await client?.checkAndRegenerateWebSocket?.();
             }
 
-            if (typeof clientAny?.balance !== 'undefined') {
-                mergeBalances({ [loginid]: clientAny.balance });
+            try {
+                const apiAny = api_base?.api as any;
+                if (typeof apiAny?.send === 'function') {
+                    const res = await apiAny.send({ balance: 1, subscribe: 1 });
+                    if (res?.balance?.balance !== undefined) {
+                        const targetId = res.balance.loginid || loginid;
+                        mergeBalances({ [targetId]: res.balance.balance });
+                    }
+                }
+            } catch {
+                // Ignore transient socket errors
             }
 
             requestBalanceSync(loginid);
@@ -315,7 +349,6 @@ const AccountSwitcher = observer(({ activeAccount }: TAccountSwitcher) => {
     );
     const showChevron = !isSingleAccount && !is_bot_running;
 
-    // Ensure every account in accountList (and currentLoginid if missing) is represented with fresh balance
     const baseList = Array.isArray(accountList) && accountList.length > 0 ? accountList : [activeAccount];
     const hasCurrentInList = baseList.some(acc => acc?.loginid === effectiveActiveLoginid);
     const mergedSourceList = hasCurrentInList
