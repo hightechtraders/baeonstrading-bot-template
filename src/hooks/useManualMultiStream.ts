@@ -90,7 +90,6 @@ const checkMarketAvailability = (
 
   const slice100 = digits.slice(-100);
   const slice20 = digits.slice(-20);
-  const prevSlice100 = digits.slice(-105, -5);
 
   const counts = new Array(10).fill(0);
   slice100.forEach(d => {
@@ -117,18 +116,12 @@ const checkMarketAvailability = (
     const highZoneSkew = sumPct([7, 8, 9]);
     const recent20LowSkew = computeZonePct(slice20, [0, 1, 2]);
     const recent20HighSkew = computeZonePct(slice20, [7, 8, 9]);
-
-    const prevLowSkew = prevSlice100.length >= 30 ? computeZonePct(prevSlice100, [0, 1, 2]) : lowZoneSkew;
-    const prevHighSkew = prevSlice100.length >= 30 ? computeZonePct(prevSlice100, [7, 8, 9]) : highZoneSkew;
-
-    const lowSkewNotRebounding = lowZoneSkew - prevLowSkew < 3;
-    const highSkewNotRebounding = highZoneSkew - prevHighSkew < 3;
     const { calm } = isCursorPaceCalm(symbol);
 
-    const twoAboveTwo = prev !== undefined && curr !== undefined && prev >= 3 && curr >= 3;
-    const twoBelowSeven = prev !== undefined && curr !== undefined && prev <= 6 && curr <= 6;
+    const currAboveTwo = curr !== undefined && curr >= 3;
+    const currBelowSeven = curr !== undefined && curr <= 6;
 
-    // 1. Standard 100-tick playable window (16% - 28%)
+    // 1. Standard 100-tick open window (<= 28%, no lower floor cutoff)
     const low100Open = lowZoneSkew <= 28;
     const high100Open = highZoneSkew <= 28;
 
@@ -137,14 +130,12 @@ const checkMarketAvailability = (
     const high20EarlyCool = highZoneSkew > 28 && highZoneSkew <= 35 && recent20HighSkew <= 20;
 
     if (low100Open || low20EarlyCool) {
-      const skewInSweetSpot = (low100Open && lowZoneSkew >= 16) || low20EarlyCool;
-      const ready = skewInSweetSpot && twoAboveTwo && lowSkewNotRebounding && calm;
+      const ready = currAboveTwo && calm;
       return { status: ready ? 'READY' : 'ARMED', side: 'OVER', digit: 2 };
     }
 
     if (high100Open || high20EarlyCool) {
-      const skewInSweetSpot = (high100Open && highZoneSkew >= 16) || high20EarlyCool;
-      const ready = skewInSweetSpot && twoBelowSeven && highSkewNotRebounding && calm;
+      const ready = currBelowSeven && calm;
       return { status: ready ? 'READY' : 'ARMED', side: 'UNDER', digit: 7 };
     }
   }
@@ -573,24 +564,15 @@ export function useManualMultiStream(
     }
 
     // =========================================================================
-    // STRATEGY 2: RED RING + SKEW — Over 2 / Under 7
+    // STRATEGY 2: RED RING + SKEW — Over 2 / Under 7 (Continuous Open-Window Mode)
     // =========================================================================
     if (preset === 'OVER_2_UNDER_7_RED_CURSOR' && (targetDigit === 7 || targetDigit === 2)) {
-      const highZoneSkew = sumPct([7, 8, 9]); // Baseline 30%, sweet spot 16% to <= 28%
-      const lowZoneSkew = sumPct([0, 1, 2]); // Baseline 30%, sweet spot 16% to <= 28%
+      const highZoneSkew = sumPct([7, 8, 9]); // Baseline 30%, open whenever <= 28%
+      const lowZoneSkew = sumPct([0, 1, 2]); // Baseline 30%, open whenever <= 28%
 
       const slice20 = fullBuffer.slice(-20);
       const recent20HighSkew = computeZonePct(slice20, [7, 8, 9]);
       const recent20LowSkew = computeZonePct(slice20, [0, 1, 2]);
-
-      const prevSlice100 = fullBuffer.slice(-105, -5);
-      const prevHighSkew =
-        prevSlice100.length >= 30 ? computeZonePct(prevSlice100, [7, 8, 9]) : highZoneSkew;
-      const prevLowSkew =
-        prevSlice100.length >= 30 ? computeZonePct(prevSlice100, [0, 1, 2]) : lowZoneSkew;
-
-      const highNotRebounding = highZoneSkew - prevHighSkew < 3;
-      const lowNotRebounding = lowZoneSkew - prevLowSkew < 3;
       const { calm, avgMs } = isCursorPaceCalm(activeSymbol);
 
       const high100Open = highZoneSkew <= 28;
@@ -599,33 +581,28 @@ export function useManualMultiStream(
       const high20EarlyCool = highZoneSkew > 28 && highZoneSkew <= 35 && recent20HighSkew <= 20;
       const low20EarlyCool = lowZoneSkew > 28 && lowZoneSkew <= 35 && recent20LowSkew <= 20;
 
-      const twoBelowSeven = prev !== undefined && curr !== undefined && prev <= 6 && curr <= 6;
-      const twoAboveTwo = prev !== undefined && curr !== undefined && prev >= 3 && curr >= 3;
+      const currBelowSeven = curr !== undefined && curr <= 6;
+      const currAboveTwo = curr !== undefined && curr >= 3;
 
       if (targetDigit === 7) {
         if (high100Open || high20EarlyCool) {
-          const skewInSweetSpot = (high100Open && highZoneSkew >= 16) || high20EarlyCool;
           const modeTag = high20EarlyCool
             ? `20-tick cool-down (${recent20HighSkew}% in [7-9])`
-            : `[7-9] skew ${highZoneSkew}%`;
+            : `[7-9] skew ${highZoneSkew}% <= 28%`;
 
-          if (skewInSweetSpot && twoBelowSeven && highNotRebounding && calm) {
+          if (currBelowSeven && calm) {
             return {
               isReady: true,
               recommendedSide: 'UNDER',
               recommendedDigit: 7,
-              headline: `EXECUTE UNDER 7 NOW! (${prev}->${curr}) + ${modeTag}`,
-              subtext: `Calm cursor (${avgMs}ms/tick) + below-7 window active`,
+              headline: `EXECUTE UNDER 7 NOW! Market Open (${modeTag}) | Last: ${prev ?? '-'}->${curr}`,
+              subtext: `Calm cursor (${avgMs}ms/tick) — active below-7 window`,
             };
           }
 
           const holdReason = !calm
             ? `Cursor fast (${avgMs}ms) — waiting for steady pace`
-            : !highNotRebounding
-            ? `[7-9] rebounding (${prevHighSkew}% -> ${highZoneSkew}%) — waiting to cool`
-            : !skewInSweetSpot
-            ? `[7-9] too low (${highZoneSkew}% < 16%) — snapback caution`
-            : `Waiting for 2 ticks <= 6 (Last: ${prev ?? '-'}->${curr ?? '-'})`;
+            : `Last tick hit ${curr} (>= 7) — waiting for next <= 6 tick`;
 
           return {
             isReady: false,
@@ -657,28 +634,23 @@ export function useManualMultiStream(
 
       if (targetDigit === 2) {
         if (low100Open || low20EarlyCool) {
-          const skewInSweetSpot = (low100Open && lowZoneSkew >= 16) || low20EarlyCool;
           const modeTag = low20EarlyCool
             ? `20-tick cool-down (${recent20LowSkew}% in [0-2])`
-            : `[0-2] skew ${lowZoneSkew}%`;
+            : `[0-2] skew ${lowZoneSkew}% <= 28%`;
 
-          if (skewInSweetSpot && twoAboveTwo && lowNotRebounding && calm) {
+          if (currAboveTwo && calm) {
             return {
               isReady: true,
               recommendedSide: 'OVER',
               recommendedDigit: 2,
-              headline: `EXECUTE OVER 2 NOW! (${prev}->${curr}) + ${modeTag}`,
-              subtext: `Calm cursor (${avgMs}ms/tick) + above-2 window active`,
+              headline: `EXECUTE OVER 2 NOW! Market Open (${modeTag}) | Last: ${prev ?? '-'}->${curr}`,
+              subtext: `Calm cursor (${avgMs}ms/tick) — active above-2 window`,
             };
           }
 
           const holdReason = !calm
             ? `Cursor fast (${avgMs}ms) — waiting for steady pace`
-            : !lowNotRebounding
-            ? `[0-2] rebounding (${prevLowSkew}% -> ${lowZoneSkew}%) — waiting to cool`
-            : !skewInSweetSpot
-            ? `[0-2] too low (${lowZoneSkew}% < 16%) — snapback caution`
-            : `Waiting for 2 ticks >= 3 (Last: ${prev ?? '-'}->${curr ?? '-'})`;
+            : `Last tick hit ${curr} (<= 2) — waiting for next >= 3 tick`;
 
           return {
             isReady: false,
