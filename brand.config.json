@@ -1,11 +1,11 @@
 {
     "brand_name": "Traderscore",
-    "brand_domain": "traderscore.pro",
+    "brand_domain": "www.traderscore.pro",
     "brand_hostname": {
         "staging": "baeonstrading-bot-template.vercel.app",
-        "production": "traderscore.pro"
+        "production": "www.traderscore.pro"
     },
-    "domain_name": "traderscore.pro",
+    "domain_name": "www.traderscore.pro",
     "colors": {
         "primary": "#00f0ff",
         "secondary": "#64748b",
@@ -73,8 +73,8 @@
         },
         "hostname": {
             "production": {
-                "com": "traderscore.pro",
-                "app": "traderscore.pro"
+                "com": "www.traderscore.pro",
+                "app": "www.traderscore.pro"
             },
             "staging": {
                 "com": "baeonstrading-bot-template.vercel.app",
