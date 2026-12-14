@@ -18,7 +18,7 @@ const LOADING_STEPS = [
 export const TradingPreloader: React.FC<TradingPreloaderProps> = ({
     appName = "TraderScore",
     subtitle = "TraderScore Neural Trading Workspace",
-    minLoadingTime = 5000,
+    minLoadingTime = 7000,
     onLoadingComplete
 }) => {
     const rainCanvasRef = useRef<HTMLCanvasElement | null>(null);
