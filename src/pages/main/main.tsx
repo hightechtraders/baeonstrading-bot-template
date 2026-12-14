@@ -876,7 +876,6 @@ const AppWrapper = observer(() => {
     const [copy_status_msg, setCopyStatusMsg] = useState<string>('');
     const [is_copy_success, setIsCopySuccess] = useState<boolean>(false);
     const [is_copying_busy, setIsCopyingBusy] = useState<boolean>(false);
-    const [temp_admin_token, setTempAdminToken] = useState<string>('');
     const [multiplier, setMultiplier] = useState<number>(1.0);
     const [maxStake, setMaxStake] = useState<string>('50');
     const [stopLoss, setStopLoss] = useState<string>('20');
@@ -980,109 +979,6 @@ const AppWrapper = observer(() => {
             }
         }
         setActivePortfolios(prev => prev.filter(p => p.id !== portfolioId));
-    };
-
-    const handleEnableCopiers = async () => {
-        const cleanToken = temp_admin_token.trim();
-        if (!cleanToken) {
-            setIsCopySuccess(false);
-            setCopyStatusMsg('Paste your Account management token into the box first.');
-            return;
-        }
-
-        const storedAppId =
-            new URLSearchParams(window.location.search).get('app_id') ||
-            localStorage.getItem('config.app_id') ||
-            sessionStorage.getItem('config.app_id');
-
-        const candidateUrls = [
-            ...(storedAppId ? [`wss://ws.derivws.com/websockets/v3?app_id=${storedAppId}`] : []),
-            'wss://ws.derivws.com/websockets/v3?app_id=36300',
-            'wss://blue.derivws.com/websockets/v3?app_id=36300',
-            'wss://ws.derivws.com/websockets/v3?app_id=16929',
-        ];
-
-        const tryEnableOnUrl = (wsUrl: string): Promise<void> =>
-            new Promise((resolve, reject) => {
-                const ws = new WebSocket(wsUrl);
-                let settled = false;
-
-                const timer = setTimeout(() => {
-                    if (!settled) {
-                        settled = true;
-                        ws.close();
-                        reject(new Error(`Timed out on ${wsUrl}`));
-                    }
-                }, 8000);
-
-                ws.onopen = () => {
-                    ws.send(JSON.stringify({ authorize: cleanToken }));
-                };
-
-                ws.onmessage = event => {
-                    const res = JSON.parse(event.data);
-
-                    if (res.error) {
-                        settled = true;
-                        clearTimeout(timer);
-                        ws.close();
-                        reject(new Error(`Deriv Error (${res.error.code}): ${res.error.message}`));
-                        return;
-                    }
-
-                    if (res.msg_type === 'authorize') {
-                        if (res.authorize?.is_virtual === 1) {
-                            settled = true;
-                            clearTimeout(timer);
-                            ws.close();
-                            reject(new Error('Demo token detected. Paste a token created under your REAL (CR...) account.'));
-                            return;
-                        }
-                        ws.send(JSON.stringify({ set_settings: 1, allow_copiers: 1 }));
-                        return;
-                    }
-
-                    if (res.msg_type === 'set_settings') {
-                        settled = true;
-                        clearTimeout(timer);
-                        ws.close();
-                        resolve();
-                    }
-                };
-
-                ws.onerror = () => {
-                    if (!settled) {
-                        settled = true;
-                        clearTimeout(timer);
-                        reject(new Error(`Socket blocked on ${wsUrl}`));
-                    }
-                };
-            });
-
-        setIsCopyingBusy(true);
-        setCopyStatusMsg('');
-        setIsCopySuccess(false);
-
-        let lastError = 'Failed to enable copiers.';
-        for (const url of candidateUrls) {
-            try {
-                await tryEnableOnUrl(url);
-                setIsCopyingBusy(false);
-                setIsCopySuccess(true);
-                setTempAdminToken('');
-                setCopyStatusMsg('SUCCESS: allow_copiers is now enabled (1) on your Real account! You can now remove this temporary button.');
-                return;
-            } catch (err: any) {
-                lastError = err?.message || lastError;
-                if (lastError.startsWith('Deriv Error') || lastError.startsWith('Demo token')) {
-                    break;
-                }
-            }
-        }
-
-        setIsCopyingBusy(false);
-        setIsCopySuccess(false);
-        setCopyStatusMsg(lastError);
     };
 
     const [tradeTypeModalState, setTradeTypeModalState] = useState(getModalState());
@@ -1681,37 +1577,24 @@ const AppWrapper = observer(() => {
                                         </div>
 
                                         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-                                            <input
-                                                type='password'
-                                                placeholder='Optional: Temp Admin Token'
-                                                value={temp_admin_token}
-                                                onChange={e => setTempAdminToken(e.target.value)}
-                                                style={{
-                                                    padding: '9px 12px',
-                                                    background: 'var(--general-main-1)',
-                                                    border: '1px solid rgba(245, 158, 11, 0.5)',
-                                                    color: 'var(--text-prominent)',
-                                                    borderRadius: '8px',
-                                                    fontSize: '0.85rem',
-                                                    width: '190px',
-                                                }}
-                                            />
                                             <button
                                                 type='button'
-                                                onClick={handleEnableCopiers}
-                                                disabled={is_copying_busy}
+                                                disabled
+                                                aria-disabled='true'
                                                 style={{
                                                     padding: '10px 16px',
-                                                    background: is_copy_success ? '#10b981' : '#f59e0b',
-                                                    color: '#000',
-                                                    border: 'none',
+                                                    background: '#6b7280',
+                                                    color: '#d1d5db',
+                                                    border: '1px solid rgba(156, 163, 175, 0.35)',
                                                     borderRadius: '8px',
-                                                    cursor: is_copying_busy ? 'wait' : 'pointer',
-                                                    fontWeight: 800,
+                                                    cursor: 'not-allowed',
+                                                    opacity: 0.55,
+                                                    pointerEvents: 'none',
+                                                    fontWeight: 700,
                                                     fontSize: '0.85rem',
                                                 }}
                                             >
-                                                {is_copying_busy ? 'Enabling...' : is_copy_success ? '✓ Copiers Enabled' : 'TEMP: Enable Copiers'}
+                                                Enable Copiers
                                             </button>
 
                                             <div style={{ display: 'flex', gap: '8px', background: 'rgba(0, 168, 107, 0.08)', padding: '6px', borderRadius: '12px', border: '1px solid rgba(0, 168, 107, 0.2)' }}>
