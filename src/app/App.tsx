@@ -37,7 +37,7 @@ const router = createBrowserRouter(
                         <TradingPreloader 
                             appName="TraderScore" 
                             subtitle="TraderScore Trading Workspace" 
-                            minLoadingTime={1000} 
+                            minLoadingTime={7000} 
                         />
                     }
                 >
