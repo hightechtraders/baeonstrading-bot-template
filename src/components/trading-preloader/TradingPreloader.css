@@ -55,6 +55,8 @@
     opacity: 0.35;
     z-index: 1;
     pointer-events: none;
+    will-change: transform, opacity;
+    transform: translateZ(0);
     animation: floatOrb 10s ease-in-out infinite alternate;
 }
 
@@ -76,20 +78,19 @@
 }
 
 @keyframes floatOrb {
-    0% { transform: translate(0px, 0px) scale(1); opacity: 0.3; }
-    100% { transform: translate(-30px, -30px) scale(1.12); opacity: 0.5; }
+    0% { transform: translate3d(0px, 0px, 0) scale(1); opacity: 0.3; }
+    100% { transform: translate3d(-30px, -30px, 0) scale(1.12); opacity: 0.5; }
 }
 
-/* Glassmorphic Card */
+/* Stabilized Dark Glass Card */
 .trading-preloader-overlay .preloader-card {
     position: relative;
     z-index: 10;
     width: 400px;
+    max-width: calc(100vw - 32px);
     padding: 38px 34px;
-    background: rgba(11, 14, 20, 0.85);
-    border: 1px solid rgba(0, 242, 254, 0.2);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
+    background: rgba(11, 14, 20, 0.96);
+    border: 1px solid rgba(0, 242, 254, 0.22);
     border-radius: 20px;
     box-shadow: 0 40px 80px rgba(0, 0, 0, 0.9), 
                 inset 0 1px 0 rgba(255, 255, 255, 0.12), 
@@ -98,6 +99,8 @@
     flex-direction: column;
     align-items: center;
     text-align: center;
+    transform: translateZ(0);
+    backface-visibility: hidden;
 }
 
 .trading-preloader-overlay .brand-emblem {
@@ -116,6 +119,7 @@
     height: 100%;
     border-radius: 50%;
     border: 2px solid rgba(0, 242, 254, 0.4);
+    will-change: transform, opacity;
     animation: ringPulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
@@ -175,10 +179,13 @@
 }
 
 .trading-preloader-overlay .progress-container .progress-track .progress-fill {
+    width: 100%;
     height: 100%;
     background: linear-gradient(90deg, #7000ff 0%, #00c6ff 50%, #00f2fe 100%);
     border-radius: 12px;
-    transition: width 0.1s linear;
+    transform: scaleX(0);
+    transform-origin: left center;
+    will-change: transform;
     box-shadow: 0 0 12px rgba(0, 242, 254, 0.4);
 }
 
@@ -187,17 +194,26 @@
     justify-content: space-between;
     align-items: center;
     font-size: 11px;
+    gap: 8px;
 }
 
 .trading-preloader-overlay .progress-container .progress-meta .status-text {
     color: #64748b;
     font-family: 'JetBrains Mono', monospace;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .trading-preloader-overlay .progress-container .progress-meta .percentage-text {
     color: #00f2fe;
     font-weight: 700;
     font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    min-width: 38px;
+    text-align: right;
+    flex-shrink: 0;
 }
 
 @keyframes ringPulse {
