@@ -29,7 +29,6 @@ const TutorialsTab = observer(({ handleTabChange }: TTutorialsTab) => {
         video_tab_content,
         guide_tab_content,
         faq_tab_content,
-        is_dialog_open,
         quick_strategy_tab_content,
     } = dashboard;
 
@@ -50,7 +49,7 @@ const TutorialsTab = observer(({ handleTabChange }: TTutorialsTab) => {
             label: localize('Guide'),
             content: (
                 <GuideContent
-                    is_dialog_open={is_dialog_open}
+                    is_dialog_open={false}
                     guide_tab_content={guide_tab_content()}
                     video_tab_content={video_tab_content()}
                 />
@@ -69,7 +68,7 @@ const TutorialsTab = observer(({ handleTabChange }: TTutorialsTab) => {
             content: has_content_guide_tab ? (
                 <>
                     <GuideContent
-                        is_dialog_open={is_dialog_open}
+                        is_dialog_open={false}
                         guide_tab_content={guide_tab_content()}
                         video_tab_content={video_tab_content()}
                     />
