@@ -13,12 +13,13 @@ import './app-root.scss';
  
 const AppContent = lazy(() => import('./app-content'));
 
-const AppRootLoader = () => {
+const AppRootLoader = ({ onLoadingComplete }: { onLoadingComplete?: () => void }) => {
     return (
         <TradingPreloader 
             appName="TraderScore" 
             subtitle="TraderScore Trading Workspace" 
-            minLoadingTime={1200} 
+            minLoadingTime={7000}
+            onLoadingComplete={onLoadingComplete}
         />
     );
 };
@@ -53,15 +54,11 @@ const AppRoot = () => {
     const api_base_initialized = useRef(false);
     const [is_api_initialized, setIsApiInitialized] = useState(false);
 
-    // Track whether the initial 5-second preloader phase has finished for unauthenticated users
+    // Track whether the initial 7-second preloader phase has finished for unauthenticated users
     const [isPreloaded, setIsPreloaded] = useState(false);
 
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            setIsPreloaded(true);
-        }, 5000); // 5 seconds preloader duration
-        return () => clearTimeout(timer);
-    }, []);
+    // Track whether the post-redirect 7-second preloader phase has finished for authenticated users
+    const [isWorkspacePreloaded, setIsWorkspacePreloaded] = useState(false);
 
     // 1. Strict Gate: Only consider authenticated if the user actively clicked login or returned via OAuth redirect callback in the current session
     const [isAuthenticated] = useState<boolean>(() => {
@@ -101,6 +98,21 @@ const AppRoot = () => {
         return activeSessionFlag && !!localStorage.getItem('authToken');
     });
 
+    // Safety fallback timers (7000ms bar + 800ms pause/fade = 7800ms) in case onLoadingComplete is bypassed
+    useEffect(() => {
+        if (!isAuthenticated) {
+            const timer = setTimeout(() => {
+                setIsPreloaded(true);
+            }, 7800);
+            return () => clearTimeout(timer);
+        } else {
+            const timer = setTimeout(() => {
+                setIsWorkspacePreloaded(true);
+            }, 7800);
+            return () => clearTimeout(timer);
+        }
+    }, [isAuthenticated]);
+
     // 2. Initialize API and clean URL parameters once on mount
     useEffect(() => {
         const searchString = window.location.search;
@@ -123,7 +135,7 @@ const AppRoot = () => {
             if (!api_base_initialized.current) {
                 setIsApiInitialized(true);
             }
-        }, 1500);
+        }, 3000);
 
         const initializeApi = async () => {
             if (!api_base_initialized.current) {
@@ -181,19 +193,20 @@ const AppRoot = () => {
 
     // Intercept incoming OAuth return flows to prevent landing page flash
     if (hasTokensInUrl) {
-        if (!store || !is_api_initialized) {
-            return <AppRootLoader />;
+        if (!store || !is_api_initialized || !isWorkspacePreloaded) {
+            return <AppRootLoader onLoadingComplete={() => setIsWorkspacePreloaded(true)} />;
         }
     }
 
-    // If genuinely not authenticated: play 5s preloader first, then render LandingPage
+    // If genuinely not authenticated: play 7s preloader first, then render LandingPage
     if (!isAuthenticated) {
         if (!isPreloaded) {
             return (
                 <TradingPreloader 
                     appName="TraderScore" 
                     subtitle="TraderScore Trading Workspace" 
-                    minLoadingTime={5000} 
+                    minLoadingTime={7000}
+                    onLoadingComplete={() => setIsPreloaded(true)}
                 />
             );
         }
@@ -205,9 +218,9 @@ const AppRoot = () => {
         );
     }
 
-    // If authenticated but still initializing workspace store/API
-    if (!store || !is_api_initialized) {
-        return <AppRootLoader />;
+    // If authenticated: hold preloader until 7s animation AND workspace store/API are ready
+    if (!store || !is_api_initialized || !isWorkspacePreloaded) {
+        return <AppRootLoader onLoadingComplete={() => setIsWorkspacePreloaded(true)} />;
     }
 
     return (
