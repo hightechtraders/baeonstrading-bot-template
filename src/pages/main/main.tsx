@@ -534,6 +534,45 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
 
 const MASTER_MANUAL_TOKEN = process.env.PUBLIC_MASTER_MANUAL_TOKEN || '';
 
+const suppressTemplateToursAndGuides = () => {
+    try {
+        [
+            'dbot_tour_seen',
+            'dbot_is_tour_done',
+            'welcome_modal_seen',
+            'bot_builder_tour_seen',
+            'dbot_should_show_tour',
+        ].forEach(key => {
+            localStorage.setItem(key, 'true');
+        });
+    } catch {
+        // Ignore storage restrictions
+    }
+
+    if (typeof document !== 'undefined' && !document.getElementById('traderscore-hide-template-guides')) {
+        const styleEl = document.createElement('style');
+        styleEl.id = 'traderscore-hide-template-guides';
+        styleEl.textContent = `
+            .joyride-overlay,
+            .react-joyride__overlay,
+            .react-joyride__spotlight,
+            .react-joyride__tooltip,
+            .dbot-tour-dialog,
+            .db-tour-dialog,
+            .db-dashboard__welcome-message,
+            .db-dashboard__announcements,
+            [class*="tour-popover"],
+            [class*="onboarding-guide"],
+            [class*="welcome-guide"] {
+                display: none !important;
+                visibility: hidden !important;
+                pointer-events: none !important;
+            }
+        `;
+        document.head.appendChild(styleEl);
+    }
+};
+
 const extractDerivErrorMessage = (err: any, fallback: string): string => {
     if (!err) return fallback;
     if (typeof err === 'string') return err;
@@ -644,6 +683,12 @@ const AppWrapper = observer(() => {
     const free_bot_alert_fired = React.useRef<boolean>(false);
     const prev_bot_runs = React.useRef<number>(0);
     const prev_bot_running = React.useRef<boolean>(false);
+
+    useEffect(() => {
+        suppressTemplateToursAndGuides();
+        setActiveTour?.('');
+        setTourDialogVisibility?.(false);
+    }, [active_tab, setActiveTour, setTourDialogVisibility]);
 
     const parseXmlToDom = React.useCallback((xmlString: string, BlocklyInstance: any): Element | null => {
         if (!xmlString) return null;
