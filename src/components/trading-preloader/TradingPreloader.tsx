@@ -1,6 +1,3 @@
-// ==========================================
-// FILE: src/components/trading-preloader/TradingPreloader.tsx
-// ==========================================
 import React, { useEffect, useRef } from 'react';
 import './TradingPreloader.css';
 
@@ -30,7 +27,7 @@ export const TradingPreloader: React.FC<TradingPreloaderProps> = ({
     const percentageTextRef = useRef<HTMLSpanElement | null>(null);
     const statusTextRef = useRef<HTMLSpanElement | null>(null);
 
-    // 1. Butter-smooth background ticker canvas
+    // 1. Delta-time stabilized background ticker canvas
     useEffect(() => {
         const canvas = rainCanvasRef.current;
         if (!canvas) return;
@@ -38,89 +35,102 @@ export const TradingPreloader: React.FC<TradingPreloaderProps> = ({
         if (!ctx) return;
 
         let animationFrameId: number;
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
+        let lastTime = performance.now();
 
-        const handleResize = () => {
+        const setCanvasSize = () => {
             if (!canvas) return;
-            canvas.width = window.innerWidth;
-            canvas.height = window.innerHeight;
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            canvas.width = window.innerWidth * dpr;
+            canvas.height = window.innerHeight * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         };
-        window.addEventListener('resize', handleResize);
+        setCanvasSize();
+        window.addEventListener('resize', setCanvasSize);
 
-        const symbols = ['$', 'EUR', 'USD', 'BTC', 'GBP', 'JPY', '+1.25%', '-0.40%', '📈', '⚡', 'R_100', '1HZ75V', 'Volatility'];
-        const drops: Array<{ x: number; y: number; speed: number; char: string; opacity: number }> = [];
-        const dropCount = 140;
+        const symbols = ['$', 'EUR', 'USD', 'BTC', 'GBP', 'JPY', '+1.25%', '-0.40%', 'R_100', '1HZ75V', 'Volatility'];
+        const drops: Array<{ x: number; y: number; speed: number; char: string; opacity: number; isGreen: boolean }> = [];
+        const dropCount = 90;
 
         for (let i = 0; i < dropCount; i++) {
+            const char = symbols[Math.floor(Math.random() * symbols.length)];
             drops.push({
-                x: Math.random() * canvas.width,
-                y: Math.random() * canvas.height,
-                speed: (Math.random() * 3.5 + 5.0) * 0.25,
-                char: symbols[Math.floor(Math.random() * symbols.length)],
-                opacity: Math.random() * 0.5 + 0.2
+                x: Math.random() * window.innerWidth,
+                y: Math.random() * window.innerHeight,
+                speed: Math.random() * 55 + 75, // pixels per second
+                char,
+                opacity: Math.random() * 0.45 + 0.2,
+                isGreen: char.includes('$') || char.includes('+')
             });
         }
 
-        const render = () => {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const render = (now: number) => {
+            const dt = Math.min((now - lastTime) / 1000, 0.05); // clamp dt to prevent jumps
+            lastTime = now;
+
+            ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
             ctx.font = '12px "JetBrains Mono", monospace';
 
             for (let i = 0; i < drops.length; i++) {
                 const drop = drops[i];
-                drop.y += drop.speed;
-                
-                if (drop.y > canvas.height + 20) {
+                drop.y += drop.speed * dt;
+
+                if (drop.y > window.innerHeight + 20) {
                     drop.y = -20;
-                    drop.x = Math.random() * canvas.width;
-                    drop.char = symbols[Math.floor(Math.random() * symbols.length)];
+                    drop.x = Math.random() * window.innerWidth;
+                    const nextChar = symbols[Math.floor(Math.random() * symbols.length)];
+                    drop.char = nextChar;
+                    drop.isGreen = nextChar.includes('$') || nextChar.includes('+');
                 }
 
-                ctx.fillStyle = drop.char.includes('$') || drop.char.includes('+') 
-                    ? `rgba(0, 255, 153, ${drop.opacity})` 
+                ctx.fillStyle = drop.isGreen
+                    ? `rgba(0, 255, 153, ${drop.opacity})`
                     : `rgba(0, 242, 254, ${drop.opacity})`;
-                
-                ctx.fillText(drop.char, drop.x, drop.y);
+
+                ctx.fillText(drop.char, Math.round(drop.x), Math.round(drop.y));
             }
 
             animationFrameId = requestAnimationFrame(render);
         };
 
-        render();
+        animationFrameId = requestAnimationFrame(render);
 
         return () => {
-            window.removeEventListener('resize', handleResize);
+            window.removeEventListener('resize', setCanvasSize);
             cancelAnimationFrame(animationFrameId);
         };
     }, []);
 
-    // 2. High-performance counter animation loop using direct DOM refs (0% to 100% steady count)
+    // 2. GPU-composited progress bar & monotonic counter
     useEffect(() => {
-        const startTime = Date.now();
+        const startTime = performance.now();
         let animationFrameId: number;
+        let lastStepIndex = -1;
+        let lastDisplayedPct = -1;
 
-        const updateCounter = () => {
-            const elapsed = Date.now() - startTime;
-            const progress = Math.min(Math.floor((elapsed / minLoadingTime) * 100), 100);
+        const updateCounter = (now: number) => {
+            const elapsed = now - startTime;
+            const rawRatio = Math.min(elapsed / minLoadingTime, 1);
+            const progress = Math.floor(rawRatio * 100);
 
-            // Directly update DOM elements without React re-renders
+            // Smooth 60fps GPU scaleX instead of integer width jumps
             if (progressFillRef.current) {
-                progressFillRef.current.style.width = `${progress}%`;
+                progressFillRef.current.style.transform = `scaleX(${rawRatio})`;
             }
-            if (percentageTextRef.current) {
+            if (percentageTextRef.current && progress !== lastDisplayedPct) {
+                lastDisplayedPct = progress;
                 percentageTextRef.current.textContent = `${progress}%`;
             }
             if (statusTextRef.current) {
-                if (progress < 30) statusTextRef.current.textContent = LOADING_STEPS[0];
-                else if (progress < 60) statusTextRef.current.textContent = LOADING_STEPS[1];
-                else if (progress < 85) statusTextRef.current.textContent = LOADING_STEPS[2];
-                else statusTextRef.current.textContent = LOADING_STEPS[3];
+                const stepIndex = progress < 30 ? 0 : progress < 60 ? 1 : progress < 85 ? 2 : 3;
+                if (stepIndex !== lastStepIndex) {
+                    lastStepIndex = stepIndex;
+                    statusTextRef.current.textContent = LOADING_STEPS[stepIndex];
+                }
             }
 
-            if (progress < 100) {
+            if (rawRatio < 1) {
                 animationFrameId = requestAnimationFrame(updateCounter);
             } else {
-                // Finished loading, trigger fade out
                 setTimeout(() => {
                     if (overlayRef.current) {
                         overlayRef.current.classList.add('fade-out');
@@ -141,14 +151,12 @@ export const TradingPreloader: React.FC<TradingPreloaderProps> = ({
 
     return (
         <div ref={overlayRef} className="trading-preloader-overlay">
-            {/* Background Effects */}
             <div className="preloader-grid-bg" />
             <canvas ref={rainCanvasRef} className="market-rain-canvas" />
             <div className="preloader-glow-orb orb-1" />
             <div className="preloader-glow-orb orb-2" />
-            
+
             <div className="preloader-card">
-                {/* Brand Emblem */}
                 <div className="brand-emblem">
                     <div className="pulse-ring" />
                     <div className="inner-core">
@@ -160,16 +168,14 @@ export const TradingPreloader: React.FC<TradingPreloaderProps> = ({
                     </div>
                 </div>
 
-                {/* Titles */}
                 <div className="preloader-titles">
                     <h1>{appName}</h1>
                     <p>{subtitle}</p>
                 </div>
 
-                {/* Progress Bar Container */}
                 <div className="progress-container">
                     <div className="progress-track">
-                        <div ref={progressFillRef} className="progress-fill" style={{ width: '0%' }} />
+                        <div ref={progressFillRef} className="progress-fill" />
                     </div>
                     <div className="progress-meta">
                         <span ref={statusTextRef} className="status-text">{LOADING_STEPS[0]}</span>
