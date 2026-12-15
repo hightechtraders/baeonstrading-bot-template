@@ -35,7 +35,7 @@ interface LatchedSignalState {
   headline: string;
   subtext: string;
   ticksLeft: number;
-  lastBufferLen: number;
+  lastTickSeq: number;
 }
 
 interface PresetBlueprintRule {
@@ -69,8 +69,8 @@ const BLUEPRINT_RULES: Record<StrategyPreset, PresetBlueprintRule> = {
     underDigit: 8,
     overLosingDigits: [0, 1],
     underLosingDigits: [8, 9],
-    baseCap: 17,
-    armedCap: 19,
+    baseCap: 20,
+    armedCap: 23,
     minReadyScore: 65,
   },
   OVER_2_UNDER_7_RED_CURSOR: {
@@ -78,8 +78,8 @@ const BLUEPRINT_RULES: Record<StrategyPreset, PresetBlueprintRule> = {
     underDigit: 7,
     overLosingDigits: [0, 1, 2],
     underLosingDigits: [7, 8, 9],
-    baseCap: 25,
-    armedCap: 27,
+    baseCap: 28,
+    armedCap: 31,
     minReadyScore: 65,
   },
   OVER_3_UNDER_6_CONSECUTIVE: {
@@ -87,8 +87,8 @@ const BLUEPRINT_RULES: Record<StrategyPreset, PresetBlueprintRule> = {
     underDigit: 6,
     overLosingDigits: [0, 1, 2, 3],
     underLosingDigits: [6, 7, 8, 9],
-    baseCap: 34,
-    armedCap: 36,
+    baseCap: 37,
+    armedCap: 40,
     minReadyScore: 65,
   },
   OVER_4_UNDER_5_MOMENTUM: {
@@ -96,14 +96,15 @@ const BLUEPRINT_RULES: Record<StrategyPreset, PresetBlueprintRule> = {
     underDigit: 5,
     overLosingDigits: [0, 1, 2, 3, 4],
     underLosingDigits: [5, 6, 7, 8, 9],
-    baseCap: 43,
-    armedCap: 45,
+    baseCap: 46,
+    armedCap: 49,
     minReadyScore: 65,
   },
 };
 
 // Global module-level cache so switching tabs or markets keeps all 1,000-tick buffers warm
 const globalTickBuffers: Record<string, number[]> = {};
+const globalTickCounters: Record<string, number> = {};
 const globalPipSizes: Record<string, number> = {};
 const subscribedSymbols = new Set<string>();
 const lastTickTime: Record<string, number> = {};
@@ -124,48 +125,52 @@ const computeInstantEstimate = (stakeVal: number, winningDigits: number, currenc
   return `~+${estProfit.toFixed(2)} ${currency}`;
 };
 
-// Helper: inspects last 8 tick intervals for steady cadence & relaxed live browser jitter
+// Helper: inspects recent tick intervals with forgiving browser/network jitter windows
 const getQuietMarketInfo = (
   symbol?: string
 ): { quiet: boolean; avgMs: number; jitterMs: number } => {
-  if (!symbol || !globalTickIntervals[symbol] || globalTickIntervals[symbol].length < 4) {
-    return { quiet: false, avgMs: 1000, jitterMs: 999 };
+  const is1Hz = symbol?.startsWith('1HZ') ?? false;
+  const nominalMs = is1Hz ? 1000 : 2000;
+
+  if (!symbol || !globalTickIntervals[symbol] || globalTickIntervals[symbol].length < 3) {
+    return { quiet: true, avgMs: nominalMs, jitterMs: 0 };
   }
 
   const intervals = globalTickIntervals[symbol].slice(-8);
   const avgMs = Math.round(intervals.reduce((a, b) => a + b, 0) / intervals.length);
   const jitterMs = Math.max(...intervals) - Math.min(...intervals);
 
-  const is1Hz = symbol.startsWith('1HZ');
   const quiet = is1Hz
-    ? avgMs >= 800 && avgMs <= 1250 && jitterMs <= 600
-    : avgMs >= 850 && avgMs <= 1450 && jitterMs <= 750;
+    ? avgMs >= 650 && avgMs <= 1500 && jitterMs <= 900
+    : avgMs >= 1500 && avgMs <= 2750 && jitterMs <= 1200;
 
   return { quiet, avgMs, jitterMs };
 };
 
-// Helper: computes setup quality score (0-98) combining 100t skew edge, 8t trend flow, and quiet cadence
+// Helper: computes setup quality score (0-98) combining 100t skew, 15t micro-skew, and wave flow
 const computeSetupConfidence = (
   losing100Pct: number,
+  losing15Pct: number,
   referenceCap: number,
   winCount8: number,
   trendTriggered: boolean,
   quietMarket: boolean
 ): number => {
-  const skewEdge = Math.max(0, referenceCap - losing100Pct) * 1.4;
+  const macroEdge = Math.max(0, referenceCap - losing100Pct) * 1.1;
+  const microEdge = Math.max(0, referenceCap - losing15Pct) * 0.9;
   const flowEdge = Math.max(0, winCount8 - 4) * 3.5;
   const quietBonus = quietMarket ? 5 : 0;
 
   if (!trendTriggered) {
-    const armedScore = 55 + skewEdge + flowEdge * 0.5 + quietBonus;
+    const armedScore = 54 + macroEdge + microEdge * 0.5 + flowEdge * 0.5 + quietBonus;
     return Math.min(64, Math.max(50, Math.round(armedScore)));
   }
 
-  const readyScore = 65 + skewEdge + flowEdge + quietBonus;
-  return Math.min(98, Math.max(65, Math.round(readyScore)));
+  const readyScore = 66 + macroEdge + microEdge + flowEdge + quietBonus;
+  return Math.min(98, Math.max(66, Math.round(readyScore)));
 };
 
-// Unified Evaluator: Dynamic OVER/UNDER evaluation + Quiet Market Gate + 6/8 Early Noticeable Trend
+// Unified Evaluator: Matches naked-eye wave recognition (3-tick clean impulse + 5/8 flow + micro/macro skew)
 const evaluatePresetCore = (
   digits: number[],
   preset: StrategyPreset,
@@ -192,8 +197,9 @@ const evaluatePresetCore = (
 
   const rule = BLUEPRINT_RULES[preset];
   const slice100 = digits.slice(-100);
+  const slice15 = slice100.slice(-15);
   const last8 = slice100.slice(-8);
-  const [prev, curr] = slice100.slice(-2);
+  const [d3, prev, curr] = slice100.slice(-3);
 
   const counts = new Array(10).fill(0);
   slice100.forEach(d => {
@@ -229,18 +235,27 @@ const evaluatePresetCore = (
     const losingDigits = isOver ? rule.overLosingDigits : rule.underLosingDigits;
     const losing100Pct = sumPct(losingDigits);
 
+    const losing15Count = slice15.filter(d => losingDigits.includes(d)).length;
+    const losing15Pct = Number(((losing15Count / slice15.length) * 100).toFixed(1));
+
     const cap = wasArmed?.side === side ? rule.armedCap : rule.baseCap;
-    const isOpen = losing100Pct <= cap;
+    const isOpen = losing100Pct <= cap || (losing15Pct <= rule.baseCap && losing100Pct <= cap + 4);
     if (!isOpen) return null;
 
     const isWinDigit = (d: number) => (isOver ? d > digit : d < digit);
     const hits8 = last8.filter(isWinDigit).length;
     const lastTwoClean =
       prev !== undefined && curr !== undefined && isWinDigit(prev) && isWinDigit(curr);
+    const lastThreeClean =
+      d3 !== undefined && isWinDigit(d3) && lastTwoClean;
 
-    const noticeableTrend = last8.length === 8 && hits8 >= 6 && lastTwoClean;
+    const noticeableTrend =
+      last8.length === 8 &&
+      ((lastThreeClean && hits8 >= 5) || (lastTwoClean && hits8 >= 6));
+
     const confidence = computeSetupConfidence(
       losing100Pct,
+      losing15Pct,
       rule.armedCap,
       hits8,
       noticeableTrend,
@@ -251,15 +266,13 @@ const evaluatePresetCore = (
 
     const paceTag = quiet
       ? `Quiet (${avgMs}ms, ±${jitterMs}ms)`
-      : `Choppy/Fast (${avgMs}ms, ±${jitterMs}ms)`;
+      : `Choppy (${avgMs}ms, ±${jitterMs}ms)`;
 
     const headline = isReady
       ? `CLEAR ENTRY: ${side} ${digit} (${confidence}%) | Quiet & Trending (${hits8}/8)`
-      : `Armed ${side} ${digit} (${confidence}%): 100t loss=${losing100Pct}% | Flow ${hits8}/8 (${
-          quiet ? 'Quiet' : 'Waiting Quiet'
-        })`;
+      : `Armed ${side} ${digit} (${confidence}%): 100t=${losing100Pct}% (15t=${losing15Pct}%) | Flow ${hits8}/8`;
 
-    const subtext = `Last 2: ${prev ?? '-'} -> ${curr ?? '-'} | ${paceTag}`;
+    const subtext = `Last 3: ${d3 ?? '-'} -> ${prev ?? '-'} -> ${curr ?? '-'} | ${paceTag}`;
 
     return {
       status: (isReady ? 'READY' : 'ARMED') as 'READY' | 'ARMED',
@@ -275,7 +288,6 @@ const evaluatePresetCore = (
   const underCandidate = evaluateSide('UNDER');
 
   if (overCandidate && underCandidate) {
-    // Pick whichever side has higher confidence; use preferredDigit only for exact ties
     if (overCandidate.confidence > underCandidate.confidence) {
       return finish(overCandidate);
     }
@@ -326,6 +338,7 @@ const handleManualSocketMessage = (event: MessageEvent) => {
 
       if (!globalTickBuffers[sym]) globalTickBuffers[sym] = [];
       globalTickBuffers[sym] = [...globalTickBuffers[sym].slice(-999), digit];
+      globalTickCounters[sym] = (globalTickCounters[sym] ?? 0) + 1;
       lastTickTime[sym] = now;
       subscribedSymbols.add(sym);
 
@@ -382,11 +395,12 @@ export function useManualMultiStream(
   const isOverWinnable = targetDigit >= 0 && targetDigit < 9;
   const isUnderWinnable = targetDigit > 0 && targetDigit <= 9;
 
-  // 2.2-second mobile network-lag circuit breaker: locks entries & signals if ticks stall
+  // Circuit breaker: 4.0s stall on 1HZ, 6.5s stall on 2-second R_ indices (prevents false lag wipes)
+  const lagThresholdMs = activeSymbol.startsWith('1HZ') ? 4000 : 6500;
   const lastTickAgeMs = lastTickTime[activeSymbol]
     ? Date.now() - lastTickTime[activeSymbol]
     : 0;
-  const isStreamLagging = lastTickAgeMs > 2200;
+  const isStreamLagging = lastTickAgeMs > lagThresholdMs;
 
   const canBuyOver =
     isStakeValid && isOverWinnable && cooldownTicksRemaining === 0 && !isStreamLagging;
@@ -437,6 +451,7 @@ export function useManualMultiStream(
                 globalTickBuffers[sym] = hist.history.prices.map((p: number) =>
                   extractLastDigit(p, pip)
                 );
+                globalTickCounters[sym] = globalTickBuffers[sym].length;
               }
             }
 
@@ -571,6 +586,7 @@ export function useManualMultiStream(
 
   // 3. Compute 100-tick digit distribution
   const fullBuffer = globalTickBuffers[activeSymbol] || [];
+  const currentTickSeq = globalTickCounters[activeSymbol] ?? fullBuffer.length;
   const analysisBuffer = fullBuffer.slice(-100);
   const counts = new Array(10).fill(0);
   analysisBuffer.forEach(d => {
@@ -640,9 +656,9 @@ export function useManualMultiStream(
 
     const res = evaluatePresetCore(fullBuffer, preset, targetDigit, activeSymbol);
     const hasNewTick =
-      !signalLatchRef.current || fullBuffer.length > signalLatchRef.current.lastBufferLen;
+      !signalLatchRef.current || currentTickSeq > signalLatchRef.current.lastTickSeq;
 
-    // Only initialize or reset the latch when a new tick has actually arrived
+    // Initialize or refresh latch when a new tick confirms READY
     if (res.status === 'READY' && res.side && res.digit !== null && hasNewTick) {
       signalLatchRef.current = {
         symbol: activeSymbol,
@@ -653,13 +669,13 @@ export function useManualMultiStream(
         headline: res.headline,
         subtext: res.subtext,
         ticksLeft: activeSymbol.startsWith('1HZ') ? 4 : 3,
-        lastBufferLen: fullBuffer.length,
+        lastTickSeq: currentTickSeq,
       };
     } else if (signalLatchRef.current) {
-      const newTicksArrived = fullBuffer.length - signalLatchRef.current.lastBufferLen;
+      const newTicksArrived = currentTickSeq - signalLatchRef.current.lastTickSeq;
       if (newTicksArrived > 0) {
         signalLatchRef.current.ticksLeft -= newTicksArrived;
-        signalLatchRef.current.lastBufferLen = fullBuffer.length;
+        signalLatchRef.current.lastTickSeq = currentTickSeq;
       }
 
       const latestDigit = fullBuffer[fullBuffer.length - 1];
