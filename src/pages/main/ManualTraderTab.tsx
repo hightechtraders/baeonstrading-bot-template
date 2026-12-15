@@ -478,6 +478,10 @@ export default function ManualTraderTab() {
     signal.recommendedDigit !== undefined &&
     signal.recommendedDigit !== targetDigit;
 
+  const readyOtherMarket = Object.entries(marketStatuses || {}).find(
+    ([code, st]) => code !== symbolCode && st.status === 'READY'
+  );
+
   const openMarketsCount = Object.values(marketStatuses || {}).filter(
     m => m.status === 'READY' || m.status === 'ARMED'
   ).length;
@@ -674,6 +678,24 @@ export default function ManualTraderTab() {
               }
             >
               ⚡ FIRE {signal.recommendedSide} {targetDigit} ({signal.confidence}%)
+            </button>
+          ) : !signal.isReady && readyOtherMarket && !isExecuting ? (
+            <button
+              type="button"
+              className="manual-arm-btn"
+              onClick={() => {
+                const [code, st] = readyOtherMarket;
+                const found = markets.find(m => m.code === code);
+                if (found) {
+                  setSelectedSymbol(found.name);
+                  setSymbolCode(found.code);
+                  if (st.digit !== null && st.digit !== undefined) {
+                    setTargetDigit(st.digit);
+                  }
+                }
+              }}
+            >
+              ⚡ {readyOtherMarket[0]} ({readyOtherMarket[1].side} {readyOtherMarket[1].digit})
             </button>
           ) : hasOppositeSwitchPrompt ? (
             <button
