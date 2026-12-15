@@ -85,17 +85,17 @@ const computeZonePct = (slice: number[], targetDigits: number[]): number => {
   return Number(((hits / slice.length) * 100).toFixed(1));
 };
 
-// Helper: checks if cursor tick cadence is calm/steady (not whipping rapidly)
-const isCursorPaceCalm = (symbol?: string): { calm: boolean; avgMs: number } => {
+// Helper: measures tick interval cadence (used as confidence bonus, never a hard block)
+const getCursorPaceInfo = (symbol?: string): { calm: boolean; avgMs: number } => {
   if (!symbol || !globalTickIntervals[symbol] || globalTickIntervals[symbol].length < 3) {
     return { calm: true, avgMs: 1000 };
   }
   const intervals = globalTickIntervals[symbol];
   const avgMs = Math.round(intervals.reduce((a, b) => a + b, 0) / intervals.length);
-  return { calm: avgMs >= 820, avgMs };
+  return { calm: avgMs >= 800, avgMs };
 };
 
-// Unified 3-Layer Strategy Evaluator shared by BOTH Market Dropdown and Status Banner
+// Unified 3-Layer Strategy Evaluator with +3% Arming Hysteresis
 const evaluatePresetCore = (
   digits: number[],
   preset: StrategyPreset,
@@ -121,7 +121,7 @@ const evaluatePresetCore = (
   }
 
   const slice100 = digits.slice(-100);
-  // Layer 2 window: 15 ticks BEFORE the last 2 trigger ticks so triggers never self-block
+  // Layer 2 window: 15 ticks BEFORE the last 2 trigger ticks so trigger hits don't self-block
   const preTrigger15 = digits.slice(-17, -2);
 
   const counts = new Array(10).fill(0);
@@ -132,7 +132,7 @@ const evaluatePresetCore = (
   const pct = (d: number) => Number(((counts[d] / slice100.length) * 100).toFixed(1));
   const sumPct = (arr: number[]) => Number(arr.reduce((acc, d) => acc + pct(d), 0).toFixed(1));
   const [d3, prev, curr] = slice100.slice(-3);
-  const { calm, avgMs } = isCursorPaceCalm(symbol);
+  const { calm, avgMs } = getCursorPaceInfo(symbol);
 
   const cacheKey = `${symbol ?? 'active'}_${preset}`;
   const wasArmed = armedStateCache[cacheKey];
@@ -155,9 +155,6 @@ const evaluatePresetCore = (
 
   // =========================================================================
   // STRATEGY 1: SAFE RECOVERY — Over 1 / Under 8
-  // Layer 1 (100t): <= 20% (holds <= 23% with hysteresis)
-  // Layer 2 (Pre-15t): <= 20% (max 3 hits in 15 ticks)
-  // Layer 3 (Trigger): 2 consecutive hits in [0,1] or [8,9]
   // =========================================================================
   if (preset === 'OVER_1_UNDER_8_RECOVERY') {
     const low100 = sumPct([0, 1]);
@@ -168,16 +165,16 @@ const evaluatePresetCore = (
     const overCap = wasArmed?.side === 'OVER' ? 23 : 20;
     const underCap = wasArmed?.side === 'UNDER' ? 23 : 20;
 
-    const overOpen = low100 <= overCap && low15Pre <= 20;
-    const underOpen = high100 <= underCap && high15Pre <= 20;
+    const overOpen = low100 <= overCap && low15Pre <= 21;
+    const underOpen = high100 <= underCap && high15Pre <= 21;
     const twoLowHits = [0, 1].includes(prev) && [0, 1].includes(curr);
     const twoHighHits = [8, 9].includes(prev) && [8, 9].includes(curr);
 
     const sidePref = preferredDigit === 8 ? 'UNDER' : 'OVER';
 
     if (sidePref === 'OVER' && overOpen) {
-      const score = Math.min(98, Math.round(68 + (23 - low100) * 1.8 + (twoLowHits ? 20 : 0) + (calm ? 4 : 0)));
-      const ready = twoLowHits && calm && score >= 82;
+      const score = Math.min(98, Math.round(70 + (23 - low100) * 1.8 + (twoLowHits ? 18 : 0) + (calm ? 4 : 0)));
+      const ready = twoLowHits && score >= 80;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'OVER',
@@ -191,8 +188,8 @@ const evaluatePresetCore = (
     }
 
     if (sidePref === 'UNDER' && underOpen) {
-      const score = Math.min(98, Math.round(68 + (23 - high100) * 1.8 + (twoHighHits ? 20 : 0) + (calm ? 4 : 0)));
-      const ready = twoHighHits && calm && score >= 82;
+      const score = Math.min(98, Math.round(70 + (23 - high100) * 1.8 + (twoHighHits ? 18 : 0) + (calm ? 4 : 0)));
+      const ready = twoHighHits && score >= 80;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'UNDER',
@@ -239,9 +236,6 @@ const evaluatePresetCore = (
 
   // =========================================================================
   // STRATEGY 2: RED RING + SKEW — Over 2 / Under 7
-  // Layer 1 (100t): <= 29% (holds <= 32% with hysteresis)
-  // Layer 2 (Pre-15t): <= 30%
-  // Layer 3 (Trigger): 1-Tick Touch & Reversal Bounce (prev in zone -> curr exits)
   // =========================================================================
   if (preset === 'OVER_2_UNDER_7_RED_CURSOR') {
     const high100 = sumPct([7, 8, 9]);
@@ -252,8 +246,8 @@ const evaluatePresetCore = (
     const underCap = wasArmed?.side === 'UNDER' ? 32 : 29;
     const overCap = wasArmed?.side === 'OVER' ? 32 : 29;
 
-    const underOpen = (high100 <= underCap && high15Pre <= 30) || (high100 <= 35 && high15Pre <= 20);
-    const overOpen = (low100 <= overCap && low15Pre <= 30) || (low100 <= 35 && low15Pre <= 20);
+    const underOpen = (high100 <= underCap && high15Pre <= 30) || (high100 <= 35 && high15Pre <= 21);
+    const overOpen = (low100 <= overCap && low15Pre <= 30) || (low100 <= 35 && low15Pre <= 21);
 
     const underBounceTrigger = [7, 8, 9].includes(prev) && curr !== undefined && curr <= 6;
     const overBounceTrigger = [0, 1, 2].includes(prev) && curr !== undefined && curr >= 3;
@@ -263,9 +257,9 @@ const evaluatePresetCore = (
     if (sidePref === 'UNDER' && underOpen) {
       const score = Math.min(
         97,
-        Math.round(62 + (33 - high100) * 1.4 + (30 - high15Pre) * 0.6 + (underBounceTrigger ? 18 : 0))
+        Math.round(64 + (33 - high100) * 1.4 + (30 - high15Pre) * 0.6 + (underBounceTrigger ? 18 : 0))
       );
-      const ready = underBounceTrigger && calm && score >= 80;
+      const ready = underBounceTrigger && score >= 80;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'UNDER',
@@ -281,9 +275,9 @@ const evaluatePresetCore = (
     if (sidePref === 'OVER' && overOpen) {
       const score = Math.min(
         97,
-        Math.round(62 + (33 - low100) * 1.4 + (30 - low15Pre) * 0.6 + (overBounceTrigger ? 18 : 0))
+        Math.round(64 + (33 - low100) * 1.4 + (30 - low15Pre) * 0.6 + (overBounceTrigger ? 18 : 0))
       );
-      const ready = overBounceTrigger && calm && score >= 80;
+      const ready = overBounceTrigger && score >= 80;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'OVER',
@@ -330,9 +324,6 @@ const evaluatePresetCore = (
 
   // =========================================================================
   // STRATEGY 3: STREAK + SKEW — Over 3 / Under 6
-  // Layer 1 (100t): <= 37% (holds <= 40% with hysteresis)
-  // Layer 2 (Pre-15t): <= 40%
-  // Layer 3 (Trigger): 2 consecutive hits in [0..3] or [6..9]
   // =========================================================================
   if (preset === 'OVER_3_UNDER_6_CONSECUTIVE') {
     const low100 = sumPct([0, 1, 2, 3]);
@@ -351,8 +342,8 @@ const evaluatePresetCore = (
     const sidePref = preferredDigit === 6 ? 'UNDER' : 'OVER';
 
     if (sidePref === 'OVER' && overOpen) {
-      const score = Math.min(96, Math.round(64 + (40 - low100) * 1.4 + (twoLow ? 18 : 0)));
-      const ready = twoLow && calm && score >= 80;
+      const score = Math.min(96, Math.round(65 + (40 - low100) * 1.4 + (twoLow ? 17 : 0)));
+      const ready = twoLow && score >= 80;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'OVER',
@@ -366,8 +357,8 @@ const evaluatePresetCore = (
     }
 
     if (sidePref === 'UNDER' && underOpen) {
-      const score = Math.min(96, Math.round(64 + (40 - high100) * 1.4 + (twoHigh ? 18 : 0)));
-      const ready = twoHigh && calm && score >= 80;
+      const score = Math.min(96, Math.round(65 + (40 - high100) * 1.4 + (twoHigh ? 17 : 0)));
+      const ready = twoHigh && score >= 80;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'UNDER',
@@ -414,9 +405,6 @@ const evaluatePresetCore = (
 
   // =========================================================================
   // STRATEGY 4: MOMENTUM BREAK — Over 4 / Under 5
-  // Layer 1 (100t): >= 55% (holds >= 52% with hysteresis)
-  // Layer 2 (Pre-15t): >= 50%
-  // Layer 3 (Trigger): 2-tick counter-pullback breaking back into dominant half
   // =========================================================================
   const upper100 = sumPct([5, 6, 7, 8, 9]);
   const lower100 = sumPct([0, 1, 2, 3, 4]);
@@ -434,8 +422,8 @@ const evaluatePresetCore = (
   const sidePref = preferredDigit === 5 ? 'UNDER' : 'OVER';
 
   if (sidePref === 'OVER' && overMomOpen) {
-    const score = Math.min(96, Math.round(64 + (upper100 - 52) * 2 + (upperBreak ? 20 : 0)));
-    const ready = upperBreak && calm && score >= 82;
+    const score = Math.min(96, Math.round(65 + (upper100 - 52) * 2 + (upperBreak ? 18 : 0)));
+    const ready = upperBreak && score >= 80;
     return finish({
       status: ready ? 'READY' : 'ARMED',
       side: 'OVER',
@@ -449,8 +437,8 @@ const evaluatePresetCore = (
   }
 
   if (sidePref === 'UNDER' && underMomOpen) {
-    const score = Math.min(96, Math.round(64 + (lower100 - 52) * 2 + (lowerBreak ? 20 : 0)));
-    const ready = lowerBreak && calm && score >= 82;
+    const score = Math.min(96, Math.round(65 + (lower100 - 52) * 2 + (lowerBreak ? 18 : 0)));
+    const ready = lowerBreak && score >= 80;
     return finish({
       status: ready ? 'READY' : 'ARMED',
       side: 'UNDER',
@@ -798,7 +786,7 @@ export function useManualMultiStream(
     return { digit, percent, trend };
   });
 
-  // 4. Evaluate active strategy signal with 2-Tick Hold Latch (prevents 1-tick vanishing)
+  // 4. Evaluate active strategy signal with 1-Tick Hold Latch (avoids stale late entries)
   const evaluateSignal = (): StrategySignal => {
     if (cooldownTicksRemaining > 0) {
       signalLatchRef.current = null;
@@ -824,7 +812,6 @@ export function useManualMultiStream(
       };
     }
 
-    // Invalidate latch if user switched market, blueprint, or target digit
     if (
       signalLatchRef.current &&
       (signalLatchRef.current.symbol !== activeSymbol ||
@@ -836,7 +823,7 @@ export function useManualMultiStream(
 
     const res = evaluatePresetCore(fullBuffer, preset, targetDigit, activeSymbol);
 
-    // Latch any fresh Grade-A signal for 2 full ticks (~4s on plain indices)
+    // Latch fresh signal for 1 extra tick (~2s on plain indices) so you don't click late
     if (res.status === 'READY' && res.side && res.digit !== null) {
       signalLatchRef.current = {
         symbol: activeSymbol,
@@ -846,18 +833,16 @@ export function useManualMultiStream(
         confidence: res.confidence,
         headline: res.headline,
         subtext: res.subtext,
-        ticksLeft: 2,
+        ticksLeft: 1,
         lastBufferLen: fullBuffer.length,
       };
     } else if (signalLatchRef.current) {
-      // Decrement hold latch only when a new real tick arrives
       const newTicksArrived = fullBuffer.length - signalLatchRef.current.lastBufferLen;
       if (newTicksArrived > 0) {
         signalLatchRef.current.ticksLeft -= newTicksArrived;
         signalLatchRef.current.lastBufferLen = fullBuffer.length;
       }
 
-      // Cancel latch early if the newest tick itself broke into the losing zone
       const latestDigit = fullBuffer[fullBuffer.length - 1];
       const isAdverseTick =
         (signalLatchRef.current.side === 'OVER' && latestDigit <= signalLatchRef.current.digit) ||
