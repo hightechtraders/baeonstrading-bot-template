@@ -52,6 +52,7 @@ const ALL_MANUAL_SYMBOLS = [
 ];
 
 const MIN_STAKE = 0.35;
+const READY_CONFIDENCE_THRESHOLD = 82;
 
 // Global module-level cache so switching tabs or markets keeps all 1,000-tick buffers warm
 const globalTickBuffers: Record<string, number[]> = {};
@@ -95,7 +96,27 @@ const getCursorPaceInfo = (symbol?: string): { calm: boolean; avgMs: number } =>
   return { calm: avgMs >= 800, avgMs };
 };
 
-// Unified 3-Layer Strategy Evaluator with +3% Arming Hysteresis
+// Helper: computes setup quality score (0-98) so READY fires only on strong alignment
+const computeSetupConfidence = (
+  skew100: number,
+  referenceCap: number,
+  pre15Pct: number,
+  pre15Cap: number,
+  triggerFired: boolean,
+  calmPace: boolean
+): number => {
+  if (!triggerFired) {
+    const armedBase = 62 + Math.max(0, referenceCap - skew100) * 1.3 + Math.max(0, pre15Cap - pre15Pct) * 0.4;
+    return Math.min(79, Math.max(55, Math.round(armedBase)));
+  }
+
+  const regimeEdge = Math.max(0, referenceCap - skew100) * 1.8;
+  const antiClusterEdge = Math.max(0, pre15Cap - pre15Pct) * 0.7;
+  const paceBonus = calmPace ? 4 : 0;
+  return Math.min(98, Math.max(65, Math.round(68 + regimeEdge + antiClusterEdge + 14 + paceBonus)));
+};
+
+// Unified 3-Layer Strategy Evaluator with +3% Arming Hysteresis & 82% READY Gate
 const evaluatePresetCore = (
   digits: number[],
   preset: StrategyPreset,
@@ -165,16 +186,16 @@ const evaluatePresetCore = (
     const overCap = wasArmed?.side === 'OVER' ? 23 : 20;
     const underCap = wasArmed?.side === 'UNDER' ? 23 : 20;
 
-    const overOpen = low100 <= overCap && low15Pre <= 21;
-    const underOpen = high100 <= underCap && high15Pre <= 21;
+    const overOpen = low100 <= overCap && low15Pre <= 20;
+    const underOpen = high100 <= underCap && high15Pre <= 20;
     const twoLowHits = [0, 1].includes(prev) && [0, 1].includes(curr);
     const twoHighHits = [8, 9].includes(prev) && [8, 9].includes(curr);
 
     const sidePref = preferredDigit === 8 ? 'UNDER' : 'OVER';
 
     if (sidePref === 'OVER' && overOpen) {
-      const score = Math.min(98, Math.round(70 + (23 - low100) * 1.8 + (twoLowHits ? 18 : 0) + (calm ? 4 : 0)));
-      const ready = twoLowHits && score >= 80;
+      const score = computeSetupConfidence(low100, 23, low15Pre, 20, twoLowHits, calm);
+      const ready = twoLowHits && score >= READY_CONFIDENCE_THRESHOLD;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'OVER',
@@ -188,8 +209,8 @@ const evaluatePresetCore = (
     }
 
     if (sidePref === 'UNDER' && underOpen) {
-      const score = Math.min(98, Math.round(70 + (23 - high100) * 1.8 + (twoHighHits ? 18 : 0) + (calm ? 4 : 0)));
-      const ready = twoHighHits && score >= 80;
+      const score = computeSetupConfidence(high100, 23, high15Pre, 20, twoHighHits, calm);
+      const ready = twoHighHits && score >= READY_CONFIDENCE_THRESHOLD;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'UNDER',
@@ -246,8 +267,8 @@ const evaluatePresetCore = (
     const underCap = wasArmed?.side === 'UNDER' ? 32 : 29;
     const overCap = wasArmed?.side === 'OVER' ? 32 : 29;
 
-    const underOpen = (high100 <= underCap && high15Pre <= 30) || (high100 <= 35 && high15Pre <= 21);
-    const overOpen = (low100 <= overCap && low15Pre <= 30) || (low100 <= 35 && low15Pre <= 21);
+    const underOpen = (high100 <= underCap && high15Pre <= 28) || (high100 <= 33 && high15Pre <= 20);
+    const overOpen = (low100 <= overCap && low15Pre <= 28) || (low100 <= 33 && low15Pre <= 20);
 
     const underBounceTrigger = [7, 8, 9].includes(prev) && curr !== undefined && curr <= 6;
     const overBounceTrigger = [0, 1, 2].includes(prev) && curr !== undefined && curr >= 3;
@@ -255,11 +276,8 @@ const evaluatePresetCore = (
     const sidePref = preferredDigit === 2 ? 'OVER' : 'UNDER';
 
     if (sidePref === 'UNDER' && underOpen) {
-      const score = Math.min(
-        97,
-        Math.round(64 + (33 - high100) * 1.4 + (30 - high15Pre) * 0.6 + (underBounceTrigger ? 18 : 0))
-      );
-      const ready = underBounceTrigger && score >= 80;
+      const score = computeSetupConfidence(high100, 33, high15Pre, 28, underBounceTrigger, calm);
+      const ready = underBounceTrigger && score >= READY_CONFIDENCE_THRESHOLD;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'UNDER',
@@ -273,11 +291,8 @@ const evaluatePresetCore = (
     }
 
     if (sidePref === 'OVER' && overOpen) {
-      const score = Math.min(
-        97,
-        Math.round(64 + (33 - low100) * 1.4 + (30 - low15Pre) * 0.6 + (overBounceTrigger ? 18 : 0))
-      );
-      const ready = overBounceTrigger && score >= 80;
+      const score = computeSetupConfidence(low100, 33, low15Pre, 28, overBounceTrigger, calm);
+      const ready = overBounceTrigger && score >= READY_CONFIDENCE_THRESHOLD;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'OVER',
@@ -334,16 +349,16 @@ const evaluatePresetCore = (
     const overCap = wasArmed?.side === 'OVER' ? 40 : 37;
     const underCap = wasArmed?.side === 'UNDER' ? 40 : 37;
 
-    const overOpen = low100 <= overCap && low15Pre <= 40;
-    const underOpen = high100 <= underCap && high15Pre <= 40;
+    const overOpen = low100 <= overCap && low15Pre <= 38;
+    const underOpen = high100 <= underCap && high15Pre <= 38;
     const twoLow = [0, 1, 2, 3].includes(prev) && [0, 1, 2, 3].includes(curr);
     const twoHigh = [6, 7, 8, 9].includes(prev) && [6, 7, 8, 9].includes(curr);
 
     const sidePref = preferredDigit === 6 ? 'UNDER' : 'OVER';
 
     if (sidePref === 'OVER' && overOpen) {
-      const score = Math.min(96, Math.round(65 + (40 - low100) * 1.4 + (twoLow ? 17 : 0)));
-      const ready = twoLow && score >= 80;
+      const score = computeSetupConfidence(low100, 40, low15Pre, 38, twoLow, calm);
+      const ready = twoLow && score >= READY_CONFIDENCE_THRESHOLD;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'OVER',
@@ -357,8 +372,8 @@ const evaluatePresetCore = (
     }
 
     if (sidePref === 'UNDER' && underOpen) {
-      const score = Math.min(96, Math.round(65 + (40 - high100) * 1.4 + (twoHigh ? 17 : 0)));
-      const ready = twoHigh && score >= 80;
+      const score = computeSetupConfidence(high100, 40, high15Pre, 38, twoHigh, calm);
+      const ready = twoHigh && score >= READY_CONFIDENCE_THRESHOLD;
       return finish({
         status: ready ? 'READY' : 'ARMED',
         side: 'UNDER',
@@ -416,14 +431,18 @@ const evaluatePresetCore = (
 
   const overMomOpen = upper100 >= overFloor && upper15Pre >= 50;
   const underMomOpen = lower100 >= underFloor && lower15Pre >= 50;
-  const upperBreak = d3 !== undefined && prev !== undefined && curr !== undefined && d3 <= 4 && prev <= 4 && curr >= 5;
-  const lowerBreak = d3 !== undefined && prev !== undefined && curr !== undefined && d3 >= 5 && prev >= 5 && curr <= 4;
+  const upperBreak =
+    d3 !== undefined && prev !== undefined && curr !== undefined && d3 <= 4 && prev <= 4 && curr >= 5;
+  const lowerBreak =
+    d3 !== undefined && prev !== undefined && curr !== undefined && d3 >= 5 && prev >= 5 && curr <= 4;
 
   const sidePref = preferredDigit === 5 ? 'UNDER' : 'OVER';
 
   if (sidePref === 'OVER' && overMomOpen) {
-    const score = Math.min(96, Math.round(65 + (upper100 - 52) * 2 + (upperBreak ? 18 : 0)));
-    const ready = upperBreak && score >= 80;
+    // Invert dominance deficit so higher dominance gives a higher score
+    const deficitCap = Math.max(0, 65 - upper100);
+    const score = computeSetupConfidence(deficitCap, 13, Math.max(0, 60 - upper15Pre), 10, upperBreak, calm);
+    const ready = upperBreak && score >= READY_CONFIDENCE_THRESHOLD;
     return finish({
       status: ready ? 'READY' : 'ARMED',
       side: 'OVER',
@@ -437,8 +456,9 @@ const evaluatePresetCore = (
   }
 
   if (sidePref === 'UNDER' && underMomOpen) {
-    const score = Math.min(96, Math.round(65 + (lower100 - 52) * 2 + (lowerBreak ? 18 : 0)));
-    const ready = lowerBreak && score >= 80;
+    const deficitCap = Math.max(0, 65 - lower100);
+    const score = computeSetupConfidence(deficitCap, 13, Math.max(0, 60 - lower15Pre), 10, lowerBreak, calm);
+    const ready = lowerBreak && score >= READY_CONFIDENCE_THRESHOLD;
     return finish({
       status: ready ? 'READY' : 'ARMED',
       side: 'UNDER',
