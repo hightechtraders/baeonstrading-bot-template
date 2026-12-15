@@ -14,6 +14,7 @@ export interface StrategySignal {
   isReady: boolean;
   recommendedSide: 'OVER' | 'UNDER' | null;
   recommendedDigit?: number | null;
+  confidence: number;
   headline: string;
   subtext: string;
 }
@@ -22,6 +23,7 @@ export interface MarketAvailability {
   status: 'READY' | 'ARMED' | 'BLOCKED';
   side: 'OVER' | 'UNDER' | null;
   digit: number | null;
+  confidence: number;
 }
 
 const ALL_MANUAL_SYMBOLS = [
@@ -80,13 +82,30 @@ const isCursorPaceCalm = (symbol?: string): { calm: boolean; avgMs: number } => 
   return { calm: avgMs >= 820, avgMs };
 };
 
-// Evaluates whether any cached index currently meets the calibrated skew & streak criteria
-const checkMarketAvailability = (
+// Unified high-precision evaluator shared by BOTH the Market Dropdown and Active Status Banner
+const evaluatePresetCore = (
   digits: number[],
   preset: StrategyPreset,
+  preferredDigit: number | null,
   symbol?: string
-): MarketAvailability => {
-  if (digits.length < 30) return { status: 'BLOCKED', side: null, digit: null };
+): {
+  status: 'READY' | 'ARMED' | 'BLOCKED';
+  side: 'OVER' | 'UNDER' | null;
+  digit: number | null;
+  confidence: number;
+  headline: string;
+  subtext: string;
+} => {
+  if (digits.length < 40) {
+    return {
+      status: 'BLOCKED',
+      side: null,
+      digit: null,
+      confidence: 0,
+      headline: `Warming up buffer (${digits.length}/40 ticks)...`,
+      subtext: 'Collecting initial tick sample',
+    };
+  }
 
   const slice100 = digits.slice(-100);
   const slice20 = digits.slice(-20);
@@ -96,73 +115,331 @@ const checkMarketAvailability = (
     if (d >= 0 && d <= 9) counts[d]++;
   });
 
-  const pct = (d: number) => (counts[d] / slice100.length) * 100;
-  const sumPct = (arr: number[]) => arr.reduce((acc, d) => acc + pct(d), 0);
+  const pct = (d: number) => Number(((counts[d] / slice100.length) * 100).toFixed(1));
+  const sumPct = (arr: number[]) => Number(arr.reduce((acc, d) => acc + pct(d), 0).toFixed(1));
   const [d3, prev, curr] = slice100.slice(-3);
+  const { calm, avgMs } = isCursorPaceCalm(symbol);
 
+  // =========================================================================
+  // STRATEGY 1: SAFE RECOVERY — Over 1 / Under 8
+  // Gate: 100-tick <= 18% + 20-tick <= 15% (blocks active clusters) + 2x trigger
+  // =========================================================================
   if (preset === 'OVER_1_UNDER_8_RECOVERY') {
-    if (sumPct([0, 1]) <= 20) {
-      const ready = [0, 1].includes(prev) && [0, 1].includes(curr);
-      return { status: ready ? 'READY' : 'ARMED', side: 'OVER', digit: 1 };
+    const low100 = sumPct([0, 1]);
+    const high100 = sumPct([8, 9]);
+    const low20 = computeZonePct(slice20, [0, 1]);
+    const high20 = computeZonePct(slice20, [8, 9]);
+
+    const overOpen = low100 <= 18 && low20 <= 15;
+    const underOpen = high100 <= 18 && high20 <= 15;
+    const twoLowHits = [0, 1].includes(prev) && [0, 1].includes(curr);
+    const twoHighHits = [8, 9].includes(prev) && [8, 9].includes(curr);
+
+    const sidePref = preferredDigit === 8 ? 'UNDER' : 'OVER';
+
+    if (sidePref === 'OVER' && overOpen) {
+      const score = Math.min(98, Math.round(66 + (18 - low100) * 2 + (twoLowHits ? 20 : 0) + (calm ? 4 : 0)));
+      const ready = twoLowHits && calm && score >= 85;
+      return {
+        status: ready ? 'READY' : 'ARMED',
+        side: 'OVER',
+        digit: 1,
+        confidence: score,
+        headline: ready
+          ? `⚡ FIRE OVER 1 (${score}%)! 2x dip (${prev}->${curr}) | 100t: ${low100}% | 20t: ${low20}%`
+          : `Armed OVER 1 (${score}%): 100t=${low100}%, 20t=${low20}%. Waiting for 2x [0,1] dip`,
+        subtext: `0: ${pct(0)}% | 1: ${pct(1)}% | Pace: ${avgMs}ms`,
+      };
     }
-    if (sumPct([8, 9]) <= 20) {
-      const ready = [8, 9].includes(prev) && [8, 9].includes(curr);
-      return { status: ready ? 'READY' : 'ARMED', side: 'UNDER', digit: 8 };
+
+    if (sidePref === 'UNDER' && underOpen) {
+      const score = Math.min(98, Math.round(66 + (18 - high100) * 2 + (twoHighHits ? 20 : 0) + (calm ? 4 : 0)));
+      const ready = twoHighHits && calm && score >= 85;
+      return {
+        status: ready ? 'READY' : 'ARMED',
+        side: 'UNDER',
+        digit: 8,
+        confidence: score,
+        headline: ready
+          ? `⚡ FIRE UNDER 8 (${score}%)! 2x spike (${prev}->${curr}) | 100t: ${high100}% | 20t: ${high20}%`
+          : `Armed UNDER 8 (${score}%): 100t=${high100}%, 20t=${high20}%. Waiting for 2x [8,9] spike`,
+        subtext: `8: ${pct(8)}% | 9: ${pct(9)}% | Pace: ${avgMs}ms`,
+      };
     }
+
+    if (sidePref === 'OVER' && underOpen) {
+      return {
+        status: 'ARMED',
+        side: 'UNDER',
+        digit: 8,
+        confidence: 78,
+        headline: `Over 1 Blocked (100t=${low100}%, 20t=${low20}%), UNDER 8 Open (${high100}%) — Switch to 8`,
+        subtext: `8: ${pct(8)}% | 9: ${pct(9)}%`,
+      };
+    }
+
+    if (sidePref === 'UNDER' && overOpen) {
+      return {
+        status: 'ARMED',
+        side: 'OVER',
+        digit: 1,
+        confidence: 78,
+        headline: `Under 8 Blocked (100t=${high100}%, 20t=${high20}%), OVER 1 Open (${low100}%) — Switch to 1`,
+        subtext: `0: ${pct(0)}% | 1: ${pct(1)}%`,
+      };
+    }
+
+    return {
+      status: 'BLOCKED',
+      side: null,
+      digit: null,
+      confidence: 0,
+      headline: `Filtered Out: [0-1] 100t=${low100}%/20t=${low20}% | [8-9] 100t=${high100}%/20t=${high20}%`,
+      subtext: 'Waiting for dual-window skew <= 18% (100t) & <= 15% (20t)',
+    };
   }
 
+  // =========================================================================
+  // STRATEGY 2: RED RING + SKEW — Over 2 / Under 7
+  // Gate: Dual-window skew + Red-Ring Touch & Reversal Bounce (prev -> curr)
+  // =========================================================================
   if (preset === 'OVER_2_UNDER_7_RED_CURSOR') {
-    const lowZoneSkew = sumPct([0, 1, 2]);
-    const highZoneSkew = sumPct([7, 8, 9]);
-    const recent20LowSkew = computeZonePct(slice20, [0, 1, 2]);
-    const recent20HighSkew = computeZonePct(slice20, [7, 8, 9]);
-    const { calm } = isCursorPaceCalm(symbol);
+    const high100 = sumPct([7, 8, 9]);
+    const low100 = sumPct([0, 1, 2]);
+    const high20 = computeZonePct(slice20, [7, 8, 9]);
+    const low20 = computeZonePct(slice20, [0, 1, 2]);
 
-    const currAboveTwo = curr !== undefined && curr >= 3;
-    const currBelowSeven = curr !== undefined && curr <= 6;
+    const underOpen = (high100 <= 27 && high20 <= 25) || (high100 <= 32 && high20 <= 15);
+    const overOpen = (low100 <= 27 && low20 <= 25) || (low100 <= 32 && low20 <= 15);
 
-    // 1. Standard 100-tick open window (<= 28%, no lower floor cutoff)
-    const low100Open = lowZoneSkew <= 28;
-    const high100Open = highZoneSkew <= 28;
+    const underBounceTrigger = [7, 8, 9].includes(prev) && curr !== undefined && curr <= 6;
+    const overBounceTrigger = [0, 1, 2].includes(prev) && curr !== undefined && curr >= 3;
 
-    // 2. Early 20-tick cool-down detector (catches cool-downs while 100-tick is still 28.1% - 35%)
-    const low20EarlyCool = lowZoneSkew > 28 && lowZoneSkew <= 35 && recent20LowSkew <= 20;
-    const high20EarlyCool = highZoneSkew > 28 && highZoneSkew <= 35 && recent20HighSkew <= 20;
+    const sidePref = preferredDigit === 2 ? 'OVER' : 'UNDER';
 
-    if (low100Open || low20EarlyCool) {
-      const ready = currAboveTwo && calm;
-      return { status: ready ? 'READY' : 'ARMED', side: 'OVER', digit: 2 };
+    if (sidePref === 'UNDER' && underOpen) {
+      const score = Math.min(
+        97,
+        Math.round(60 + (30 - high100) * 1.5 + (25 - high20) * 0.8 + (underBounceTrigger ? 18 : 0))
+      );
+      const ready = underBounceTrigger && calm && score >= 82;
+      return {
+        status: ready ? 'READY' : 'ARMED',
+        side: 'UNDER',
+        digit: 7,
+        confidence: score,
+        headline: ready
+          ? `⚡ FIRE UNDER 7 (${score}%)! Bounce (${prev}->${curr}) | 100t: ${high100}% | 20t: ${high20}%`
+          : `Armed UNDER 7 (${score}%): 100t=${high100}%, 20t=${high20}%. Waiting for [7-9] touch + <=6 bounce`,
+        subtext: `Last: ${prev ?? '-'} -> ${curr ?? '-'} | Pace: ${avgMs}ms`,
+      };
     }
 
-    if (high100Open || high20EarlyCool) {
-      const ready = currBelowSeven && calm;
-      return { status: ready ? 'READY' : 'ARMED', side: 'UNDER', digit: 7 };
+    if (sidePref === 'OVER' && overOpen) {
+      const score = Math.min(
+        97,
+        Math.round(60 + (30 - low100) * 1.5 + (25 - low20) * 0.8 + (overBounceTrigger ? 18 : 0))
+      );
+      const ready = overBounceTrigger && calm && score >= 82;
+      return {
+        status: ready ? 'READY' : 'ARMED',
+        side: 'OVER',
+        digit: 2,
+        confidence: score,
+        headline: ready
+          ? `⚡ FIRE OVER 2 (${score}%)! Bounce (${prev}->${curr}) | 100t: ${low100}% | 20t: ${low20}%`
+          : `Armed OVER 2 (${score}%): 100t=${low100}%, 20t=${low20}%. Waiting for [0-2] touch + >=3 bounce`,
+        subtext: `Last: ${prev ?? '-'} -> ${curr ?? '-'} | Pace: ${avgMs}ms`,
+      };
     }
+
+    if (sidePref === 'UNDER' && overOpen) {
+      return {
+        status: 'ARMED',
+        side: 'OVER',
+        digit: 2,
+        confidence: 76,
+        headline: `UNDER 7 Blocked ([7-9]=${high100}%), OVER 2 Open ([0-2]=${low100}%) — Switch to 2`,
+        subtext: `20t [0-2]: ${low20}%`,
+      };
+    }
+
+    if (sidePref === 'OVER' && underOpen) {
+      return {
+        status: 'ARMED',
+        side: 'UNDER',
+        digit: 7,
+        confidence: 76,
+        headline: `OVER 2 Blocked ([0-2]=${low100}%), UNDER 7 Open ([7-9]=${high100}%) — Switch to 7`,
+        subtext: `20t [7-9]: ${high20}%`,
+      };
+    }
+
+    return {
+      status: 'BLOCKED',
+      side: null,
+      digit: null,
+      confidence: 0,
+      headline: `Filtered Out: [7-9] 100t=${high100}%/20t=${high20}% | [0-2] 100t=${low100}%/20t=${low20}%`,
+      subtext: 'Waiting for dual-window skew alignment',
+    };
   }
 
+  // =========================================================================
+  // STRATEGY 3: STREAK + SKEW — Over 3 / Under 6
+  // Gate: 100-tick <= 35% + 20-tick <= 35% + 2 consecutive losing-zone hits
+  // =========================================================================
   if (preset === 'OVER_3_UNDER_6_CONSECUTIVE') {
-    if (sumPct([0, 1, 2, 3]) <= 36) {
-      const ready = [0, 1, 2, 3].includes(prev) && [0, 1, 2, 3].includes(curr);
-      return { status: ready ? 'READY' : 'ARMED', side: 'OVER', digit: 3 };
+    const low100 = sumPct([0, 1, 2, 3]);
+    const high100 = sumPct([6, 7, 8, 9]);
+    const low20 = computeZonePct(slice20, [0, 1, 2, 3]);
+    const high20 = computeZonePct(slice20, [6, 7, 8, 9]);
+
+    const overOpen = low100 <= 35 && low20 <= 35;
+    const underOpen = high100 <= 35 && high20 <= 35;
+    const twoLow = [0, 1, 2, 3].includes(prev) && [0, 1, 2, 3].includes(curr);
+    const twoHigh = [6, 7, 8, 9].includes(prev) && [6, 7, 8, 9].includes(curr);
+
+    const sidePref = preferredDigit === 6 ? 'UNDER' : 'OVER';
+
+    if (sidePref === 'OVER' && overOpen) {
+      const score = Math.min(96, Math.round(62 + (38 - low100) * 1.5 + (twoLow ? 18 : 0)));
+      const ready = twoLow && calm && score >= 82;
+      return {
+        status: ready ? 'READY' : 'ARMED',
+        side: 'OVER',
+        digit: 3,
+        confidence: score,
+        headline: ready
+          ? `⚡ FIRE OVER 3 (${score}%)! 2x Streak (${prev}->${curr}) | 100t: ${low100}% | 20t: ${low20}%`
+          : `Armed OVER 3 (${score}%): 100t=${low100}%, 20t=${low20}%. Waiting for 2x [0-3] streak`,
+        subtext: `Last: ${prev ?? '-'} -> ${curr ?? '-'}`,
+      };
     }
-    if (sumPct([6, 7, 8, 9]) <= 36) {
-      const ready = [6, 7, 8, 9].includes(prev) && [6, 7, 8, 9].includes(curr);
-      return { status: ready ? 'READY' : 'ARMED', side: 'UNDER', digit: 6 };
+
+    if (sidePref === 'UNDER' && underOpen) {
+      const score = Math.min(96, Math.round(62 + (38 - high100) * 1.5 + (twoHigh ? 18 : 0)));
+      const ready = twoHigh && calm && score >= 82;
+      return {
+        status: ready ? 'READY' : 'ARMED',
+        side: 'UNDER',
+        digit: 6,
+        confidence: score,
+        headline: ready
+          ? `⚡ FIRE UNDER 6 (${score}%)! 2x Streak (${prev}->${curr}) | 100t: ${high100}% | 20t: ${high20}%`
+          : `Armed UNDER 6 (${score}%): 100t=${high100}%, 20t=${high20}%. Waiting for 2x [6-9] streak`,
+        subtext: `Last: ${prev ?? '-'} -> ${curr ?? '-'}`,
+      };
     }
+
+    if (sidePref === 'OVER' && underOpen) {
+      return {
+        status: 'ARMED',
+        side: 'UNDER',
+        digit: 6,
+        confidence: 75,
+        headline: `Over 3 Blocked ([0-3]=${low100}%), UNDER 6 Open ([6-9]=${high100}%) — Switch to 6`,
+        subtext: `20t [6-9]: ${high20}%`,
+      };
+    }
+
+    if (sidePref === 'UNDER' && overOpen) {
+      return {
+        status: 'ARMED',
+        side: 'OVER',
+        digit: 3,
+        confidence: 75,
+        headline: `Under 6 Blocked ([6-9]=${high100}%), OVER 3 Open ([0-3]=${low100}%) — Switch to 3`,
+        subtext: `20t [0-3]: ${low20}%`,
+      };
+    }
+
+    return {
+      status: 'BLOCKED',
+      side: null,
+      digit: null,
+      confidence: 0,
+      headline: `Filtered Out: [0-3] 100t=${low100}%/20t=${low20}% | [6-9] 100t=${high100}%/20t=${high20}%`,
+      subtext: 'Need <= 35% on both 100-tick and 20-tick windows',
+    };
   }
 
-  if (preset === 'OVER_4_UNDER_5_MOMENTUM') {
-    if (sumPct([5, 6, 7, 8, 9]) >= 55) {
-      const ready = d3 <= 4 && prev <= 4 && curr >= 5;
-      return { status: ready ? 'READY' : 'ARMED', side: 'OVER', digit: 4 };
-    }
-    if (sumPct([0, 1, 2, 3, 4]) >= 55) {
-      const ready = d3 >= 5 && prev >= 5 && curr <= 4;
-      return { status: ready ? 'READY' : 'ARMED', side: 'UNDER', digit: 5 };
-    }
+  // =========================================================================
+  // STRATEGY 4: MOMENTUM BREAK — Over 4 / Under 5
+  // Gate: 100t >= 56% + 20t >= 55% + 2-tick counter-pullback breaking back
+  // =========================================================================
+  const upper100 = sumPct([5, 6, 7, 8, 9]);
+  const lower100 = sumPct([0, 1, 2, 3, 4]);
+  const upper20 = computeZonePct(slice20, [5, 6, 7, 8, 9]);
+  const lower20 = computeZonePct(slice20, [0, 1, 2, 3, 4]);
+
+  const overMomOpen = upper100 >= 56 && upper20 >= 55;
+  const underMomOpen = lower100 >= 56 && lower20 >= 55;
+  const upperBreak = d3 !== undefined && prev !== undefined && curr !== undefined && d3 <= 4 && prev <= 4 && curr >= 5;
+  const lowerBreak = d3 !== undefined && prev !== undefined && curr !== undefined && d3 >= 5 && prev >= 5 && curr <= 4;
+
+  const sidePref = preferredDigit === 5 ? 'UNDER' : 'OVER';
+
+  if (sidePref === 'OVER' && overMomOpen) {
+    const score = Math.min(96, Math.round(62 + (upper100 - 54) * 2 + (upperBreak ? 20 : 0)));
+    const ready = upperBreak && calm && score >= 84;
+    return {
+      status: ready ? 'READY' : 'ARMED',
+      side: 'OVER',
+      digit: 4,
+      confidence: score,
+      headline: ready
+        ? `⚡ FIRE OVER 4 (${score}%)! Break (${d3}->${prev}->${curr}) | 100t: ${upper100}% | 20t: ${upper20}%`
+        : `Armed OVER 4 (${score}%): [5-9] 100t=${upper100}%, 20t=${upper20}%. Waiting for 2 low + break >=5`,
+      subtext: `Last 3: ${d3 ?? '-'} -> ${prev ?? '-'} -> ${curr ?? '-'}`,
+    };
   }
 
-  return { status: 'BLOCKED', side: null, digit: null };
+  if (sidePref === 'UNDER' && underMomOpen) {
+    const score = Math.min(96, Math.round(62 + (lower100 - 54) * 2 + (lowerBreak ? 20 : 0)));
+    const ready = lowerBreak && calm && score >= 84;
+    return {
+      status: ready ? 'READY' : 'ARMED',
+      side: 'UNDER',
+      digit: 5,
+      confidence: score,
+      headline: ready
+        ? `⚡ FIRE UNDER 5 (${score}%)! Break (${d3}->${prev}->${curr}) | 100t: ${lower100}% | 20t: ${lower20}%`
+        : `Armed UNDER 5 (${score}%): [0-4] 100t=${lower100}%, 20t=${lower20}%. Waiting for 2 high + break <=4`,
+      subtext: `Last 3: ${d3 ?? '-'} -> ${prev ?? '-'} -> ${curr ?? '-'}`,
+    };
+  }
+
+  if (sidePref === 'OVER' && underMomOpen) {
+    return {
+      status: 'ARMED',
+      side: 'UNDER',
+      digit: 5,
+      confidence: 75,
+      headline: `Over 4 Blocked ([5-9]=${upper100}%), UNDER 5 Open ([0-4]=${lower100}%) — Switch to 5`,
+      subtext: `20t [0-4]: ${lower20}%`,
+    };
+  }
+
+  if (sidePref === 'UNDER' && overMomOpen) {
+    return {
+      status: 'ARMED',
+      side: 'OVER',
+      digit: 4,
+      confidence: 75,
+      headline: `Under 5 Blocked ([0-4]=${lower100}%), OVER 4 Open ([5-9]=${upper100}%) — Switch to 4`,
+      subtext: `20t [5-9]: ${upper20}%`,
+    };
+  }
+
+  return {
+    status: 'BLOCKED',
+    side: null,
+    digit: null,
+    confidence: 0,
+    headline: `Filtered Out: [5-9] 100t=${upper100}%/20t=${upper20}% | [0-4] 100t=${lower100}%/20t=${lower20}%`,
+    subtext: 'Waiting for >= 56% (100t) & >= 55% (20t) dominance',
+  };
 };
 
 // Single global listener for Manual Trader across all 10 volatility indices
@@ -320,7 +597,6 @@ export function useManualMultiStream(
 
     initPool();
 
-    // UI refresh loop + auto-heal if SmartCharts or socket reconnect resets any stream
     const uiInterval = setInterval(async () => {
       setTickVersion(v => v + 1);
       ensureSocketListener();
@@ -361,7 +637,6 @@ export function useManualMultiStream(
       return;
     }
 
-    // Immediately show deterministic calculation so DOM updates with 0ms latency
     setPayouts({
       over: isOverWinnable ? computeInstantEstimate(parsedStake, 9 - targetDigit, currency) : 'Unwinnable (0%)',
       under: isUnderWinnable ? computeInstantEstimate(parsedStake, targetDigit, currency) : 'Unwinnable (0%)',
@@ -468,14 +743,15 @@ export function useManualMultiStream(
     return { digit, percent, trend };
   });
 
-  // 4. Evaluate strategy entry rules (Calibrated Streak + 100-Tick & 20-Tick Distribution Skew)
+  // 4. Evaluate active strategy signal
   const evaluateSignal = (): StrategySignal => {
     if (cooldownTicksRemaining > 0) {
       return {
         isReady: false,
         recommendedSide: null,
         recommendedDigit: null,
-        headline: `Cooldown: letting market settle (${cooldownTicksRemaining} ticks left)...`,
+        confidence: 0,
+        headline: `Cooldown active: letting market settle (${cooldownTicksRemaining} ticks left)...`,
         subtext: 'Preventing back-to-back impulsive entries',
       };
     }
@@ -485,414 +761,33 @@ export function useManualMultiStream(
         isReady: false,
         recommendedSide: null,
         recommendedDigit: null,
+        confidence: 0,
         headline: `NETWORK LAG DETECTED (${(lastTickAgeMs / 1000).toFixed(1)}s stall) — Entries Locked`,
-        subtext: 'Waiting for 1-second WebSocket tick stream to stabilize...',
+        subtext: 'Waiting for WebSocket tick stream to stabilize...',
       };
     }
 
-    const pct = (d: number) => percentages[d] ?? 10;
-    const sumPct = (digits: number[]) =>
-      Number(digits.reduce((acc, d) => acc + pct(d), 0).toFixed(1));
-    const [d3, prev, curr] = recentDigits.slice(-3);
-
-    // =========================================================================
-    // STRATEGY 1: SAFE RECOVERY — Over 1 / Under 8 (~80% Win Rate Profile)
-    // =========================================================================
-    if (preset === 'OVER_1_UNDER_8_RECOVERY' && (targetDigit === 1 || targetDigit === 8)) {
-      const lowEdgeSkew = sumPct([0, 1]); // Baseline 20%, calibrated <= 20%
-      const highEdgeSkew = sumPct([8, 9]); // Baseline 20%, calibrated <= 20%
-      const twoLowEdgeHits =
-        prev !== undefined && curr !== undefined && [0, 1].includes(prev) && [0, 1].includes(curr);
-      const twoHighEdgeHits =
-        prev !== undefined && curr !== undefined && [8, 9].includes(prev) && [8, 9].includes(curr);
-
-      if (targetDigit === 1) {
-        if (lowEdgeSkew <= 20) {
-          if (twoLowEdgeHits) {
-            return {
-              isReady: true,
-              recommendedSide: 'OVER',
-              recommendedDigit: 1,
-              headline: `EXECUTE OVER 1 NOW! 2x edge dip (${prev} -> ${curr}) + [0-1] skew ${lowEdgeSkew}%`,
-              subtext: 'Safe Recovery (~80% win rate) confirmed',
-            };
-          }
-          return {
-            isReady: false,
-            recommendedSide: 'OVER',
-            recommendedDigit: 1,
-            headline: `Armed OVER 1 ([0-1] skew ${lowEdgeSkew}% <= 20%). Waiting for 2 hits in [0, 1] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
-            subtext: `0: ${pct(0)}% | 1: ${pct(1)}%`,
-          };
-        }
-        if (highEdgeSkew <= 20) {
-          return {
-            isReady: false,
-            recommendedSide: 'UNDER',
-            recommendedDigit: 8,
-            headline: `Over 1 Skew Blocked (${lowEdgeSkew}%), but UNDER 8 is Open (${highEdgeSkew}%)! Click Digit 8`,
-            subtext: `8: ${pct(8)}% | 9: ${pct(9)}%`,
-          };
-        }
-        return {
-          isReady: false,
-          recommendedSide: null,
-          recommendedDigit: null,
-          headline: `Both Sides Blocked ([0-1]: ${lowEdgeSkew}% | [8-9]: ${highEdgeSkew}% — need <= 20%)`,
-          subtext: 'Check Market Mode dropdown for OPEN indices',
-        };
-      }
-
-      if (targetDigit === 8) {
-        if (highEdgeSkew <= 20) {
-          if (twoHighEdgeHits) {
-            return {
-              isReady: true,
-              recommendedSide: 'UNDER',
-              recommendedDigit: 8,
-              headline: `EXECUTE UNDER 8 NOW! 2x edge spike (${prev} -> ${curr}) + [8-9] skew ${highEdgeSkew}%`,
-              subtext: 'Safe Recovery (~80% win rate) confirmed',
-            };
-          }
-          return {
-            isReady: false,
-            recommendedSide: 'UNDER',
-            recommendedDigit: 8,
-            headline: `Armed UNDER 8 ([8-9] skew ${highEdgeSkew}% <= 20%). Waiting for 2 hits in [8, 9] (Last: ${prev ?? '-'} -> ${curr ?? '-'})`,
-            subtext: `8: ${pct(8)}% | 9: ${pct(9)}%`,
-          };
-        }
-        if (lowEdgeSkew <= 20) {
-          return {
-            isReady: false,
-            recommendedSide: 'OVER',
-            recommendedDigit: 1,
-            headline: `Under 8 Skew Blocked (${highEdgeSkew}%), but OVER 1 is Open (${lowEdgeSkew}%)! Click Digit 1`,
-            subtext: `0: ${pct(0)}% | 1: ${pct(1)}%`,
-          };
-        }
-        return {
-          isReady: false,
-          recommendedSide: null,
-          recommendedDigit: null,
-          headline: `Both Sides Blocked ([8-9]: ${highEdgeSkew}% | [0-1]: ${lowEdgeSkew}% — need <= 20%)`,
-          subtext: 'Check Market Mode dropdown for OPEN indices',
-        };
-      }
-    }
-
-    // =========================================================================
-    // STRATEGY 2: RED RING + SKEW — Over 2 / Under 7 (Continuous Open-Window Mode)
-    // =========================================================================
-    if (preset === 'OVER_2_UNDER_7_RED_CURSOR' && (targetDigit === 7 || targetDigit === 2)) {
-      const highZoneSkew = sumPct([7, 8, 9]); // Baseline 30%, open whenever <= 28%
-      const lowZoneSkew = sumPct([0, 1, 2]); // Baseline 30%, open whenever <= 28%
-
-      const slice20 = fullBuffer.slice(-20);
-      const recent20HighSkew = computeZonePct(slice20, [7, 8, 9]);
-      const recent20LowSkew = computeZonePct(slice20, [0, 1, 2]);
-      const { calm, avgMs } = isCursorPaceCalm(activeSymbol);
-
-      const high100Open = highZoneSkew <= 28;
-      const low100Open = lowZoneSkew <= 28;
-
-      const high20EarlyCool = highZoneSkew > 28 && highZoneSkew <= 35 && recent20HighSkew <= 20;
-      const low20EarlyCool = lowZoneSkew > 28 && lowZoneSkew <= 35 && recent20LowSkew <= 20;
-
-      const currBelowSeven = curr !== undefined && curr <= 6;
-      const currAboveTwo = curr !== undefined && curr >= 3;
-
-      if (targetDigit === 7) {
-        if (high100Open || high20EarlyCool) {
-          const modeTag = high20EarlyCool
-            ? `20-tick cool-down (${recent20HighSkew}% in [7-9])`
-            : `[7-9] skew ${highZoneSkew}% <= 28%`;
-
-          if (currBelowSeven && calm) {
-            return {
-              isReady: true,
-              recommendedSide: 'UNDER',
-              recommendedDigit: 7,
-              headline: `EXECUTE UNDER 7 NOW! Market Open (${modeTag}) | Last: ${prev ?? '-'}->${curr}`,
-              subtext: `Calm cursor (${avgMs}ms/tick) — active below-7 window`,
-            };
-          }
-
-          const holdReason = !calm
-            ? `Cursor fast (${avgMs}ms) — waiting for steady pace`
-            : `Last tick hit ${curr} (>= 7) — waiting for next <= 6 tick`;
-
-          return {
-            isReady: false,
-            recommendedSide: 'UNDER',
-            recommendedDigit: 7,
-            headline: `Armed UNDER 7 (${modeTag}). ${holdReason}`,
-            subtext: `7: ${pct(7)}% | 8: ${pct(8)}% | 9: ${pct(9)}% | Last-20 [7-9]: ${recent20HighSkew}%`,
-          };
-        }
-
-        if (low100Open || low20EarlyCool) {
-          return {
-            isReady: false,
-            recommendedSide: 'OVER',
-            recommendedDigit: 2,
-            headline: `UNDER 7 Blocked ([7-9]=${highZoneSkew}%), but OVER 2 is Open ([0-2]=${lowZoneSkew}%)! Click Digit 2`,
-            subtext: `0: ${pct(0)}% | 1: ${pct(1)}% | 2: ${pct(2)}%`,
-          };
-        }
-
-        return {
-          isReady: false,
-          recommendedSide: null,
-          recommendedDigit: null,
-          headline: `Both Sides Blocked ([7-9]: ${highZoneSkew}% | [0-2]: ${lowZoneSkew}% — Last-20 [7-9]: ${recent20HighSkew}%)`,
-          subtext: 'Check Market Mode dropdown for OPEN indices',
-        };
-      }
-
-      if (targetDigit === 2) {
-        if (low100Open || low20EarlyCool) {
-          const modeTag = low20EarlyCool
-            ? `20-tick cool-down (${recent20LowSkew}% in [0-2])`
-            : `[0-2] skew ${lowZoneSkew}% <= 28%`;
-
-          if (currAboveTwo && calm) {
-            return {
-              isReady: true,
-              recommendedSide: 'OVER',
-              recommendedDigit: 2,
-              headline: `EXECUTE OVER 2 NOW! Market Open (${modeTag}) | Last: ${prev ?? '-'}->${curr}`,
-              subtext: `Calm cursor (${avgMs}ms/tick) — active above-2 window`,
-            };
-          }
-
-          const holdReason = !calm
-            ? `Cursor fast (${avgMs}ms) — waiting for steady pace`
-            : `Last tick hit ${curr} (<= 2) — waiting for next >= 3 tick`;
-
-          return {
-            isReady: false,
-            recommendedSide: 'OVER',
-            recommendedDigit: 2,
-            headline: `Armed OVER 2 (${modeTag}). ${holdReason}`,
-            subtext: `0: ${pct(0)}% | 1: ${pct(1)}% | 2: ${pct(2)}% | Last-20 [0-2]: ${recent20LowSkew}%`,
-          };
-        }
-
-        if (high100Open || high20EarlyCool) {
-          return {
-            isReady: false,
-            recommendedSide: 'UNDER',
-            recommendedDigit: 7,
-            headline: `OVER 2 Blocked ([0-2]=${lowZoneSkew}%), but UNDER 7 is Open ([7-9]=${highZoneSkew}%)! Click Digit 7`,
-            subtext: `7: ${pct(7)}% | 8: ${pct(8)}% | 9: ${pct(9)}%`,
-          };
-        }
-
-        return {
-          isReady: false,
-          recommendedSide: null,
-          recommendedDigit: null,
-          headline: `Both Sides Blocked ([0-2]: ${lowZoneSkew}% | [7-9]: ${highZoneSkew}% — Last-20 [0-2]: ${recent20LowSkew}%)`,
-          subtext: 'Check Market Mode dropdown for OPEN indices',
-        };
-      }
-    }
-
-    // =========================================================================
-    // STRATEGY 3: COMBINED STREAK + DISTRIBUTION SKEW — Over 3 / Under 6
-    // Requires: 2 consecutive ticks in [0..3] (or [6..9]) + 100-tick skew <= 36%
-    // =========================================================================
-    if (preset === 'OVER_3_UNDER_6_CONSECUTIVE' && (targetDigit === 3 || targetDigit === 6)) {
-      const lowZoneSkew = sumPct([0, 1, 2, 3]); // Baseline 40%, calibrated <= 36%
-      const highZoneSkew = sumPct([6, 7, 8, 9]); // Baseline 40%, calibrated <= 36%
-
-      const twoLowInRow =
-        prev !== undefined &&
-        curr !== undefined &&
-        [0, 1, 2, 3].includes(prev) &&
-        [0, 1, 2, 3].includes(curr);
-
-      const twoHighInRow =
-        prev !== undefined &&
-        curr !== undefined &&
-        [6, 7, 8, 9].includes(prev) &&
-        [6, 7, 8, 9].includes(curr);
-
-      const lowSkewValid = lowZoneSkew <= 36;
-      const highSkewValid = highZoneSkew <= 36;
-
-      if (targetDigit === 3) {
-        if (twoLowInRow && lowSkewValid) {
-          return {
-            isReady: true,
-            recommendedSide: 'OVER',
-            recommendedDigit: 3,
-            headline: `EXECUTE OVER 3 NOW! Streak (${prev} -> ${curr}) + [0-3] skew at ${lowZoneSkew}% (<= 36%)`,
-            subtext: 'Streak + 100-tick skew alignment confirmed',
-          };
-        }
-        if (!lowSkewValid && highSkewValid) {
-          return {
-            isReady: false,
-            recommendedSide: 'UNDER',
-            recommendedDigit: 6,
-            headline: `Over 3 Skew Blocked ([0-3]=${lowZoneSkew}%), but UNDER 6 is Open ([6-9]=${highZoneSkew}%)! Click Digit 6`,
-            subtext: `6-9 Skew: ${highZoneSkew}% <= 36%`,
-          };
-        }
-        return {
-          isReady: false,
-          recommendedSide: 'OVER',
-          recommendedDigit: 3,
-          headline: `Scanning Over 3: [0-3] skew=${lowZoneSkew}% (need <=36%) | Streak: ${prev ?? '-'} -> ${curr ?? '-'}`,
-          subtext: `0-3: ${lowZoneSkew}% | 6-9: ${highZoneSkew}%`,
-        };
-      }
-
-      if (targetDigit === 6) {
-        if (twoHighInRow && highSkewValid) {
-          return {
-            isReady: true,
-            recommendedSide: 'UNDER',
-            recommendedDigit: 6,
-            headline: `EXECUTE UNDER 6 NOW! Streak (${prev} -> ${curr}) + [6-9] skew at ${highZoneSkew}% (<= 36%)`,
-            subtext: 'Streak + 100-tick skew alignment confirmed',
-          };
-        }
-        if (!highSkewValid && lowSkewValid) {
-          return {
-            isReady: false,
-            recommendedSide: 'OVER',
-            recommendedDigit: 3,
-            headline: `Under 6 Skew Blocked ([6-9]=${highZoneSkew}%), but OVER 3 is Open ([0-3]=${lowZoneSkew}%)! Click Digit 3`,
-            subtext: `0-3 Skew: ${lowZoneSkew}% <= 36%`,
-          };
-        }
-        return {
-          isReady: false,
-          recommendedSide: 'UNDER',
-          recommendedDigit: 6,
-          headline: `Scanning Under 6: [6-9] skew=${highZoneSkew}% (need <=36%) | Streak: ${prev ?? '-'} -> ${curr ?? '-'}`,
-          subtext: `6-9: ${highZoneSkew}% | 0-3: ${lowZoneSkew}%`,
-        };
-      }
-    }
-
-    // =========================================================================
-    // STRATEGY 4: MOMENTUM BREAK — Over 4 / Under 5 (~95% Payout Profile)
-    // Requires: Half-ring dominance >= 55% + 2-tick counter-pullback breaking back
-    // =========================================================================
-    if (preset === 'OVER_4_UNDER_5_MOMENTUM' && (targetDigit === 4 || targetDigit === 5)) {
-      const upperHalfSkew = sumPct([5, 6, 7, 8, 9]); // Baseline 50%, calibrated >= 55%
-      const lowerHalfSkew = sumPct([0, 1, 2, 3, 4]); // Baseline 50%, calibrated >= 55%
-
-      // Pullback of 2 low digits [0..4] followed by immediate break back into [5..9]
-      const upperBreakTriggered =
-        d3 !== undefined &&
-        prev !== undefined &&
-        curr !== undefined &&
-        d3 <= 4 &&
-        prev <= 4 &&
-        curr >= 5;
-
-      // Pullback of 2 high digits [5..9] followed by immediate break back into [0..4]
-      const lowerBreakTriggered =
-        d3 !== undefined &&
-        prev !== undefined &&
-        curr !== undefined &&
-        d3 >= 5 &&
-        prev >= 5 &&
-        curr <= 4;
-
-      if (targetDigit === 4) {
-        if (upperHalfSkew >= 55) {
-          if (upperBreakTriggered) {
-            return {
-              isReady: true,
-              recommendedSide: 'OVER',
-              recommendedDigit: 4,
-              headline: `EXECUTE OVER 4 NOW! [5-9] dominance ${upperHalfSkew}% + pullback break (${d3}->${prev}->${curr})`,
-              subtext: 'High-payout momentum continuation confirmed',
-            };
-          }
-          return {
-            isReady: false,
-            recommendedSide: 'OVER',
-            recommendedDigit: 4,
-            headline: `Armed OVER 4 ([5-9]=${upperHalfSkew}% >= 55%). Waiting for 2 low ticks + break >= 5`,
-            subtext: `Last 3: ${d3 ?? '-'} -> ${prev ?? '-'} -> ${curr ?? '-'}`,
-          };
-        }
-        if (lowerHalfSkew >= 55) {
-          return {
-            isReady: false,
-            recommendedSide: 'UNDER',
-            recommendedDigit: 5,
-            headline: `Over 4 Blocked ([5-9]=${upperHalfSkew}%), but UNDER 5 is Open ([0-4]=${lowerHalfSkew}%)! Click Digit 5`,
-            subtext: `0-4 Dominance: ${lowerHalfSkew}%`,
-          };
-        }
-        return {
-          isReady: false,
-          recommendedSide: null,
-          recommendedDigit: null,
-          headline: `Scanning Momentum: [5-9]=${upperHalfSkew}% vs [0-4]=${lowerHalfSkew}% (Need >= 55%)`,
-          subtext: 'Check Market Mode dropdown for OPEN indices',
-        };
-      }
-
-      if (targetDigit === 5) {
-        if (lowerHalfSkew >= 55) {
-          if (lowerBreakTriggered) {
-            return {
-              isReady: true,
-              recommendedSide: 'UNDER',
-              recommendedDigit: 5,
-              headline: `EXECUTE UNDER 5 NOW! [0-4] dominance ${lowerHalfSkew}% + pullback break (${d3}->${prev}->${curr})`,
-              subtext: 'High-payout momentum continuation confirmed',
-            };
-          }
-          return {
-            isReady: false,
-            recommendedSide: 'UNDER',
-            recommendedDigit: 5,
-            headline: `Armed UNDER 5 ([0-4]=${lowerHalfSkew}% >= 55%). Waiting for 2 high ticks + break <= 4`,
-            subtext: `Last 3: ${d3 ?? '-'} -> ${prev ?? '-'} -> ${curr ?? '-'}`,
-          };
-        }
-        if (upperHalfSkew >= 55) {
-          return {
-            isReady: false,
-            recommendedSide: 'OVER',
-            recommendedDigit: 4,
-            headline: `Under 5 Blocked ([0-4]=${lowerHalfSkew}%), but OVER 4 is Open ([5-9]=${upperHalfSkew}%)! Click Digit 4`,
-            subtext: `5-9 Dominance: ${upperHalfSkew}%`,
-          };
-        }
-        return {
-          isReady: false,
-          recommendedSide: null,
-          recommendedDigit: null,
-          headline: `Scanning Momentum: [0-4]=${lowerHalfSkew}% vs [5-9]=${upperHalfSkew}% (Need >= 55%)`,
-          subtext: 'Check Market Mode dropdown for OPEN indices',
-        };
-      }
-    }
-
+    const res = evaluatePresetCore(fullBuffer, preset, targetDigit, activeSymbol);
     return {
-      isReady: false,
-      recommendedSide: null,
-      recommendedDigit: null,
-      headline: `Live 100-tick stream active on ${activeSymbol} (Last digits: ${recentDigits.join(' -> ')})`,
-      subtext: 'Select matching target digit for active blueprint',
+      isReady: res.status === 'READY',
+      recommendedSide: res.side,
+      recommendedDigit: res.digit,
+      confidence: res.confidence,
+      headline: res.headline,
+      subtext: res.subtext,
     };
   };
 
-  // Scan all 10 cached buffers so the Market Dropdown can highlight open/ready markets
+  // Scan all 10 cached buffers using the exact same core evaluator
   const marketStatuses: Record<string, MarketAvailability> = {};
   for (const sym of ALL_MANUAL_SYMBOLS) {
-    marketStatuses[sym] = checkMarketAvailability(globalTickBuffers[sym] || [], preset, sym);
+    const res = evaluatePresetCore(globalTickBuffers[sym] || [], preset, null, sym);
+    marketStatuses[sym] = {
+      status: res.status,
+      side: res.side,
+      digit: res.digit,
+      confidence: res.confidence,
+    };
   }
 
   return {
