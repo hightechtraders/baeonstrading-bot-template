@@ -171,6 +171,7 @@ export default function ManualTraderTab() {
   const blueprintDropdownRef = useRef<HTMLDivElement | null>(null);
   const marketDropdownRef = useRef<HTMLDivElement | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlightLockRef = useRef<boolean>(false);
   const trackedContractsRef = useRef<
     Record<number, { side: string; marketName: string; stake: number; currency: string }>
   >({});
@@ -237,7 +238,7 @@ export default function ManualTraderTab() {
     };
   }, []);
 
-  // Decrement post-trade cooldown strictly on real incoming market ticks
+  // Decrement active/post-trade cooldown strictly on real incoming market ticks
   useEffect(() => {
     const onRealTick = (e: Event) => {
       const customEvent = e as CustomEvent<{ assetName: string }>;
@@ -273,8 +274,8 @@ export default function ManualTraderTab() {
             const isWin = profit > 0;
             const formattedPnL = `${profit >= 0 ? '+' : ''}${profit.toFixed(2)} ${meta.currency}`;
 
-            // Enforce 3-tick post-trade cooldown so scanner resets cleanly
-            setCooldownTicksRemaining(3);
+            // Asymmetric cooldown: 3 ticks after a win, 7 ticks after a loss to let digit clusters clear
+            setCooldownTicksRemaining(isWin ? 3 : 7);
 
             pushTradeToast(
               {
@@ -337,7 +338,8 @@ export default function ManualTraderTab() {
 
   const executeManualOrder = useCallback(
     async (direction: 'DIGITOVER' | 'DIGITUNDER') => {
-      if (isExecuting || !isStakeValid) return;
+      // Synchronous ref guard prevents rapid double-clicks within the same render frame
+      if (inFlightLockRef.current || isExecuting || !isStakeValid || cooldownTicksRemaining > 0) return;
       if (direction === 'DIGITOVER' && !canBuyOver) return;
       if (direction === 'DIGITUNDER' && !canBuyUnder) return;
 
@@ -357,6 +359,7 @@ export default function ManualTraderTab() {
         return;
       }
 
+      inFlightLockRef.current = true;
       setIsExecuting(true);
       setTradeFeedback(`Pricing ${label} ${targetDigit} on ${activeMarketCode}...`);
 
@@ -397,6 +400,9 @@ export default function ManualTraderTab() {
         } else if (buyRes?.buy) {
           const contractId = Number(buyRes.buy.contract_id);
 
+          // Immediately lock signals for the active trade duration + 3 buffer ticks
+          setCooldownTicksRemaining(Number(contractDuration) + 3);
+
           pushTradeToast(
             {
               type: 'opened',
@@ -432,6 +438,7 @@ export default function ManualTraderTab() {
         const details = err?.error?.details ? ` (${JSON.stringify(err.error.details)})` : '';
         showTransientFeedback(`Execution Error [${activeMarketCode}]: ${msg}${details}`);
       } finally {
+        inFlightLockRef.current = false;
         setIsExecuting(false);
       }
     },
@@ -439,6 +446,7 @@ export default function ManualTraderTab() {
       canBuyOver,
       canBuyUnder,
       contractDuration,
+      cooldownTicksRemaining,
       isExecuting,
       isStakeValid,
       manualStake,
@@ -591,7 +599,7 @@ export default function ManualTraderTab() {
                           borderRadius: '4px',
                         }}
                       >
-                        ⚡ READY ({mState.side} {mState.digit})
+                        ⚡ READY ({mState.side} {mState.digit} · {mState.confidence}%)
                       </span>
                     )}
                     {mState?.status === 'ARMED' && (
@@ -665,7 +673,7 @@ export default function ManualTraderTab() {
                 executeManualOrder(signal.recommendedSide === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
               }
             >
-              ⚡ FIRE {signal.recommendedSide} {targetDigit}
+              ⚡ FIRE {signal.recommendedSide} {targetDigit} ({signal.confidence}%)
             </button>
           ) : hasOppositeSwitchPrompt ? (
             <button
@@ -676,7 +684,13 @@ export default function ManualTraderTab() {
             </button>
           ) : (
             <span className="manual-status-badge">
-              {isExecuting ? 'EXECUTING...' : signal.isReady ? 'SIGNAL READY' : 'LIVE FEED'}
+              {isExecuting
+                ? 'EXECUTING...'
+                : cooldownTicksRemaining > 0
+                ? `COOLDOWN (${cooldownTicksRemaining}T)`
+                : signal.isReady
+                ? `${signal.confidence}% READY`
+                : 'LIVE FEED'}
             </span>
           )}
         </div>
@@ -713,9 +727,7 @@ export default function ManualTraderTab() {
           </div>
         </div>
 
-        {/* Unified Professional Parameter Card matching notebook sketch exactly */}
         <div className="manual-unified-config-card">
-          {/* Column 1: Blueprint Strategy Dropdown */}
           <div ref={blueprintDropdownRef} className="config-item config-blueprint-item">
             <span className="config-label">Blueprint</span>
             <div
@@ -745,13 +757,11 @@ export default function ManualTraderTab() {
             )}
           </div>
 
-          {/* Column 2: Target Digit */}
           <div className="config-item">
             <span className="config-label">Target Digit</span>
             <span className="config-value highlight-digit">{targetDigit}</span>
           </div>
 
-          {/* Column 3: Duration Stepper */}
           <div className="config-item">
             <span className="config-label">Duration</span>
             <div className="config-stepper-control">
@@ -775,7 +785,6 @@ export default function ManualTraderTab() {
             </div>
           </div>
 
-          {/* Row 2: Risk Capital Allocation spanning full width across columns */}
           <div className="config-stake-row">
             <div className="config-stake-info">
               <span className="config-label">Risk Capital Allocation</span>
