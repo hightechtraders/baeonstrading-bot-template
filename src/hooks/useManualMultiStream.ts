@@ -26,6 +26,18 @@ export interface MarketAvailability {
   confidence: number;
 }
 
+interface LatchedSignalState {
+  symbol: string;
+  preset: StrategyPreset;
+  digit: number;
+  side: 'OVER' | 'UNDER';
+  confidence: number;
+  headline: string;
+  subtext: string;
+  ticksLeft: number;
+  lastBufferLen: number;
+}
+
 const ALL_MANUAL_SYMBOLS = [
   'R_10',
   '1HZ10V',
@@ -500,6 +512,8 @@ export function useManualMultiStream(
   const activeSymbolRef = useRef(activeSymbol);
   activeSymbolRef.current = activeSymbol;
 
+  const signalLatchRef = useRef<LatchedSignalState | null>(null);
+
   // Validate stake input strictly against minimums, zero/empty, and live account balance
   const rawString = String(stakeInput).trim();
   const parsedStake = Number(rawString);
@@ -743,9 +757,10 @@ export function useManualMultiStream(
     return { digit, percent, trend };
   });
 
-  // 4. Evaluate active strategy signal
+  // 4. Evaluate active strategy signal with 2-Tick Hold Latch (prevents 1-tick vanishing)
   const evaluateSignal = (): StrategySignal => {
     if (cooldownTicksRemaining > 0) {
+      signalLatchRef.current = null;
       return {
         isReady: false,
         recommendedSide: null,
@@ -757,6 +772,7 @@ export function useManualMultiStream(
     }
 
     if (isStreamLagging) {
+      signalLatchRef.current = null;
       return {
         isReady: false,
         recommendedSide: null,
@@ -767,9 +783,64 @@ export function useManualMultiStream(
       };
     }
 
+    // Invalidate latch if user switched market, blueprint, or target digit
+    if (
+      signalLatchRef.current &&
+      (signalLatchRef.current.symbol !== activeSymbol ||
+        signalLatchRef.current.preset !== preset ||
+        signalLatchRef.current.digit !== targetDigit)
+    ) {
+      signalLatchRef.current = null;
+    }
+
     const res = evaluatePresetCore(fullBuffer, preset, targetDigit, activeSymbol);
+
+    // Latch any fresh Grade-A signal for 2 full ticks (~4s on plain indices)
+    if (res.status === 'READY' && res.side && res.digit !== null) {
+      signalLatchRef.current = {
+        symbol: activeSymbol,
+        preset,
+        digit: res.digit,
+        side: res.side,
+        confidence: res.confidence,
+        headline: res.headline,
+        subtext: res.subtext,
+        ticksLeft: 2,
+        lastBufferLen: fullBuffer.length,
+      };
+    } else if (signalLatchRef.current) {
+      // Decrement hold latch only when a new real tick arrives
+      const newTicksArrived = fullBuffer.length - signalLatchRef.current.lastBufferLen;
+      if (newTicksArrived > 0) {
+        signalLatchRef.current.ticksLeft -= newTicksArrived;
+        signalLatchRef.current.lastBufferLen = fullBuffer.length;
+      }
+
+      // Cancel latch early if the newest tick itself broke into the losing zone
+      const latestDigit = fullBuffer[fullBuffer.length - 1];
+      const isAdverseTick =
+        (signalLatchRef.current.side === 'OVER' && latestDigit <= signalLatchRef.current.digit) ||
+        (signalLatchRef.current.side === 'UNDER' && latestDigit >= signalLatchRef.current.digit);
+
+      if (signalLatchRef.current.ticksLeft <= 0 || isAdverseTick) {
+        signalLatchRef.current = null;
+      }
+    }
+
+    if (signalLatchRef.current) {
+      const held = signalLatchRef.current;
+      return {
+        isReady: true,
+        recommendedSide: held.side,
+        recommendedDigit: held.digit,
+        confidence: held.confidence,
+        headline: `${held.headline} [HOLD: ${held.ticksLeft}t]`,
+        subtext: held.subtext,
+      };
+    }
+
     return {
-      isReady: res.status === 'READY',
+      isReady: false,
       recommendedSide: res.side,
       recommendedDigit: res.digit,
       confidence: res.confidence,
@@ -782,11 +853,16 @@ export function useManualMultiStream(
   const marketStatuses: Record<string, MarketAvailability> = {};
   for (const sym of ALL_MANUAL_SYMBOLS) {
     const res = evaluatePresetCore(globalTickBuffers[sym] || [], preset, null, sym);
+    const isLatchedOnSym =
+      signalLatchRef.current &&
+      signalLatchRef.current.symbol === sym &&
+      signalLatchRef.current.preset === preset;
+
     marketStatuses[sym] = {
-      status: res.status,
-      side: res.side,
-      digit: res.digit,
-      confidence: res.confidence,
+      status: isLatchedOnSym ? 'READY' : res.status,
+      side: isLatchedOnSym ? signalLatchRef.current!.side : res.side,
+      digit: isLatchedOnSym ? signalLatchRef.current!.digit : res.digit,
+      confidence: isLatchedOnSym ? signalLatchRef.current!.confidence : res.confidence,
     };
   }
 
