@@ -43,8 +43,8 @@ interface PresetBlueprintRule {
   underDigit: number;
   overLosingDigits: number[];
   underLosingDigits: number[];
-  baseMaxLosingPct: number;
-  hysteresisBonus: number;
+  baseCap: number;
+  armedCap: number;
   minReadyScore: number;
 }
 
@@ -69,36 +69,36 @@ const BLUEPRINT_RULES: Record<StrategyPreset, PresetBlueprintRule> = {
     underDigit: 8,
     overLosingDigits: [0, 1],
     underLosingDigits: [8, 9],
-    baseMaxLosingPct: 20,
-    hysteresisBonus: 3,
-    minReadyScore: 82,
+    baseCap: 17,
+    armedCap: 19,
+    minReadyScore: 65,
   },
   OVER_2_UNDER_7_RED_CURSOR: {
     overDigit: 2,
     underDigit: 7,
     overLosingDigits: [0, 1, 2],
     underLosingDigits: [7, 8, 9],
-    baseMaxLosingPct: 29,
-    hysteresisBonus: 3,
-    minReadyScore: 82,
+    baseCap: 25,
+    armedCap: 27,
+    minReadyScore: 65,
   },
   OVER_3_UNDER_6_CONSECUTIVE: {
     overDigit: 3,
     underDigit: 6,
     overLosingDigits: [0, 1, 2, 3],
     underLosingDigits: [6, 7, 8, 9],
-    baseMaxLosingPct: 37,
-    hysteresisBonus: 3,
-    minReadyScore: 81,
+    baseCap: 34,
+    armedCap: 36,
+    minReadyScore: 65,
   },
   OVER_4_UNDER_5_MOMENTUM: {
     overDigit: 4,
     underDigit: 5,
     overLosingDigits: [0, 1, 2, 3, 4],
     underLosingDigits: [5, 6, 7, 8, 9],
-    baseMaxLosingPct: 45,
-    hysteresisBonus: 3,
-    minReadyScore: 80,
+    baseCap: 43,
+    armedCap: 45,
+    minReadyScore: 65,
   },
 };
 
@@ -124,7 +124,7 @@ const computeInstantEstimate = (stakeVal: number, winningDigits: number, currenc
   return `~+${estProfit.toFixed(2)} ${currency}`;
 };
 
-// Helper: inspects last 8 tick intervals for steady cadence & low jitter
+// Helper: inspects last 8 tick intervals for steady cadence & relaxed live browser jitter
 const getQuietMarketInfo = (
   symbol?: string
 ): { quiet: boolean; avgMs: number; jitterMs: number } => {
@@ -138,8 +138,8 @@ const getQuietMarketInfo = (
 
   const is1Hz = symbol.startsWith('1HZ');
   const quiet = is1Hz
-    ? avgMs >= 850 && avgMs <= 1200 && jitterMs <= 350
-    : avgMs >= 900 && avgMs <= 1350 && jitterMs <= 450;
+    ? avgMs >= 800 && avgMs <= 1250 && jitterMs <= 600
+    : avgMs >= 850 && avgMs <= 1450 && jitterMs <= 750;
 
   return { quiet, avgMs, jitterMs };
 };
@@ -157,15 +157,15 @@ const computeSetupConfidence = (
   const quietBonus = quietMarket ? 5 : 0;
 
   if (!trendTriggered) {
-    const armedScore = 58 + skewEdge + flowEdge * 0.6 + quietBonus;
-    return Math.min(79, Math.max(55, Math.round(armedScore)));
+    const armedScore = 55 + skewEdge + flowEdge * 0.5 + quietBonus;
+    return Math.min(64, Math.max(50, Math.round(armedScore)));
   }
 
-  const readyScore = 66 + skewEdge + flowEdge + quietBonus;
-  return Math.min(98, Math.max(68, Math.round(readyScore)));
+  const readyScore = 65 + skewEdge + flowEdge + quietBonus;
+  return Math.min(98, Math.max(65, Math.round(readyScore)));
 };
 
-// Unified Evaluator: Dynamic OVER/UNDER evaluation + Quiet Market Gate + 7/8 Noticeable Trend
+// Unified Evaluator: Dynamic OVER/UNDER evaluation + Quiet Market Gate + 6/8 Early Noticeable Trend
 const evaluatePresetCore = (
   digits: number[],
   preset: StrategyPreset,
@@ -229,24 +229,20 @@ const evaluatePresetCore = (
     const losingDigits = isOver ? rule.overLosingDigits : rule.underLosingDigits;
     const losing100Pct = sumPct(losingDigits);
 
-    const cap =
-      wasArmed?.side === side
-        ? rule.baseMaxLosingPct + rule.hysteresisBonus
-        : rule.baseMaxLosingPct;
-
+    const cap = wasArmed?.side === side ? rule.armedCap : rule.baseCap;
     const isOpen = losing100Pct <= cap;
     if (!isOpen) return null;
 
     const isWinDigit = (d: number) => (isOver ? d > digit : d < digit);
-    const winCount8 = last8.filter(isWinDigit).length;
+    const hits8 = last8.filter(isWinDigit).length;
     const lastTwoClean =
       prev !== undefined && curr !== undefined && isWinDigit(prev) && isWinDigit(curr);
 
-    const noticeableTrend = last8.length === 8 && winCount8 >= 7 && lastTwoClean;
+    const noticeableTrend = last8.length === 8 && hits8 >= 6 && lastTwoClean;
     const confidence = computeSetupConfidence(
       losing100Pct,
-      rule.baseMaxLosingPct + rule.hysteresisBonus,
-      winCount8,
+      rule.armedCap,
+      hits8,
       noticeableTrend,
       quiet
     );
@@ -258,8 +254,8 @@ const evaluatePresetCore = (
       : `Choppy/Fast (${avgMs}ms, ±${jitterMs}ms)`;
 
     const headline = isReady
-      ? `CLEAR ENTRY: ${side} ${digit} (${confidence}%) | Quiet & Trending (${winCount8}/8)`
-      : `Armed ${side} ${digit} (${confidence}%): 100t loss=${losing100Pct}% | Flow ${winCount8}/8 (${
+      ? `CLEAR ENTRY: ${side} ${digit} (${confidence}%) | Quiet & Trending (${hits8}/8)`
+      : `Armed ${side} ${digit} (${confidence}%): 100t loss=${losing100Pct}% | Flow ${hits8}/8 (${
           quiet ? 'Quiet' : 'Waiting Quiet'
         })`;
 
@@ -300,7 +296,7 @@ const evaluatePresetCore = (
     side: null,
     digit: null,
     confidence: 0,
-    headline: `Scanning: OVER ${rule.overDigit} loss=${overLoss}% | UNDER ${rule.underDigit} loss=${underLoss}% (Need <= ${rule.baseMaxLosingPct}%)`,
+    headline: `Scanning: OVER ${rule.overDigit} loss=${overLoss}% | UNDER ${rule.underDigit} loss=${underLoss}% (Need <= ${rule.baseCap}%)`,
     subtext: `Cadence: ${avgMs}ms (jitter ±${jitterMs}ms) | Check OPEN indices`,
   });
 };
