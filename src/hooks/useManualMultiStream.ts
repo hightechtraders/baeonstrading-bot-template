@@ -38,6 +38,16 @@ interface LatchedSignalState {
   lastBufferLen: number;
 }
 
+interface PresetBlueprintRule {
+  overDigit: number;
+  underDigit: number;
+  overLosingDigits: number[];
+  underLosingDigits: number[];
+  baseMaxLosingPct: number;
+  hysteresisBonus: number;
+  minReadyScore: number;
+}
+
 const ALL_MANUAL_SYMBOLS = [
   'R_10',
   '1HZ10V',
@@ -52,7 +62,45 @@ const ALL_MANUAL_SYMBOLS = [
 ];
 
 const MIN_STAKE = 0.35;
-const READY_CONFIDENCE_THRESHOLD = 82;
+
+const BLUEPRINT_RULES: Record<StrategyPreset, PresetBlueprintRule> = {
+  OVER_1_UNDER_8_RECOVERY: {
+    overDigit: 1,
+    underDigit: 8,
+    overLosingDigits: [0, 1],
+    underLosingDigits: [8, 9],
+    baseMaxLosingPct: 20,
+    hysteresisBonus: 3,
+    minReadyScore: 82,
+  },
+  OVER_2_UNDER_7_RED_CURSOR: {
+    overDigit: 2,
+    underDigit: 7,
+    overLosingDigits: [0, 1, 2],
+    underLosingDigits: [7, 8, 9],
+    baseMaxLosingPct: 29,
+    hysteresisBonus: 3,
+    minReadyScore: 82,
+  },
+  OVER_3_UNDER_6_CONSECUTIVE: {
+    overDigit: 3,
+    underDigit: 6,
+    overLosingDigits: [0, 1, 2, 3],
+    underLosingDigits: [6, 7, 8, 9],
+    baseMaxLosingPct: 37,
+    hysteresisBonus: 3,
+    minReadyScore: 81,
+  },
+  OVER_4_UNDER_5_MOMENTUM: {
+    overDigit: 4,
+    underDigit: 5,
+    overLosingDigits: [0, 1, 2, 3, 4],
+    underLosingDigits: [5, 6, 7, 8, 9],
+    baseMaxLosingPct: 45,
+    hysteresisBonus: 3,
+    minReadyScore: 80,
+  },
+};
 
 // Global module-level cache so switching tabs or markets keeps all 1,000-tick buffers warm
 const globalTickBuffers: Record<string, number[]> = {};
@@ -76,47 +124,48 @@ const computeInstantEstimate = (stakeVal: number, winningDigits: number, currenc
   return `~+${estProfit.toFixed(2)} ${currency}`;
 };
 
-// Helper: computes zone percentage over a given slice of digits
-const computeZonePct = (slice: number[], targetDigits: number[]): number => {
-  if (!slice.length) return 30;
-  let hits = 0;
-  for (const d of slice) {
-    if (targetDigits.includes(d)) hits++;
+// Helper: inspects last 8 tick intervals for steady cadence & low jitter
+const getQuietMarketInfo = (
+  symbol?: string
+): { quiet: boolean; avgMs: number; jitterMs: number } => {
+  if (!symbol || !globalTickIntervals[symbol] || globalTickIntervals[symbol].length < 4) {
+    return { quiet: false, avgMs: 1000, jitterMs: 999 };
   }
-  return Number(((hits / slice.length) * 100).toFixed(1));
-};
 
-// Helper: measures tick interval cadence (used as confidence bonus, never a hard block)
-const getCursorPaceInfo = (symbol?: string): { calm: boolean; avgMs: number } => {
-  if (!symbol || !globalTickIntervals[symbol] || globalTickIntervals[symbol].length < 3) {
-    return { calm: true, avgMs: 1000 };
-  }
-  const intervals = globalTickIntervals[symbol];
+  const intervals = globalTickIntervals[symbol].slice(-8);
   const avgMs = Math.round(intervals.reduce((a, b) => a + b, 0) / intervals.length);
-  return { calm: avgMs >= 800, avgMs };
+  const jitterMs = Math.max(...intervals) - Math.min(...intervals);
+
+  const is1Hz = symbol.startsWith('1HZ');
+  const quiet = is1Hz
+    ? avgMs >= 850 && avgMs <= 1200 && jitterMs <= 350
+    : avgMs >= 900 && avgMs <= 1350 && jitterMs <= 450;
+
+  return { quiet, avgMs, jitterMs };
 };
 
-// Helper: computes setup quality score (0-98) so READY fires only on strong alignment
+// Helper: computes setup quality score (0-98) combining 100t skew edge, 8t trend flow, and quiet cadence
 const computeSetupConfidence = (
-  skew100: number,
+  losing100Pct: number,
   referenceCap: number,
-  pre15Pct: number,
-  pre15Cap: number,
-  triggerFired: boolean,
-  calmPace: boolean
+  winCount8: number,
+  trendTriggered: boolean,
+  quietMarket: boolean
 ): number => {
-  if (!triggerFired) {
-    const armedBase = 62 + Math.max(0, referenceCap - skew100) * 1.3 + Math.max(0, pre15Cap - pre15Pct) * 0.4;
-    return Math.min(79, Math.max(55, Math.round(armedBase)));
+  const skewEdge = Math.max(0, referenceCap - losing100Pct) * 1.4;
+  const flowEdge = Math.max(0, winCount8 - 4) * 3.5;
+  const quietBonus = quietMarket ? 5 : 0;
+
+  if (!trendTriggered) {
+    const armedScore = 58 + skewEdge + flowEdge * 0.6 + quietBonus;
+    return Math.min(79, Math.max(55, Math.round(armedScore)));
   }
 
-  const regimeEdge = Math.max(0, referenceCap - skew100) * 1.8;
-  const antiClusterEdge = Math.max(0, pre15Cap - pre15Pct) * 0.7;
-  const paceBonus = calmPace ? 4 : 0;
-  return Math.min(98, Math.max(65, Math.round(68 + regimeEdge + antiClusterEdge + 14 + paceBonus)));
+  const readyScore = 66 + skewEdge + flowEdge + quietBonus;
+  return Math.min(98, Math.max(68, Math.round(readyScore)));
 };
 
-// Unified 3-Layer Strategy Evaluator with +3% Arming Hysteresis & 82% READY Gate
+// Unified Evaluator: Dynamic OVER/UNDER evaluation + Quiet Market Gate + 7/8 Noticeable Trend
 const evaluatePresetCore = (
   digits: number[],
   preset: StrategyPreset,
@@ -141,9 +190,10 @@ const evaluatePresetCore = (
     };
   }
 
+  const rule = BLUEPRINT_RULES[preset];
   const slice100 = digits.slice(-100);
-  // Layer 2 window: 15 ticks BEFORE the last 2 trigger ticks so trigger hits don't self-block
-  const preTrigger15 = digits.slice(-17, -2);
+  const last8 = slice100.slice(-8);
+  const [prev, curr] = slice100.slice(-2);
 
   const counts = new Array(10).fill(0);
   slice100.forEach(d => {
@@ -152,9 +202,8 @@ const evaluatePresetCore = (
 
   const pct = (d: number) => Number(((counts[d] / slice100.length) * 100).toFixed(1));
   const sumPct = (arr: number[]) => Number(arr.reduce((acc, d) => acc + pct(d), 0).toFixed(1));
-  const [d3, prev, curr] = slice100.slice(-3);
-  const { calm, avgMs } = getCursorPaceInfo(symbol);
 
+  const { quiet, avgMs, jitterMs } = getQuietMarketInfo(symbol);
   const cacheKey = `${symbol ?? 'active'}_${preset}`;
   const wasArmed = armedStateCache[cacheKey];
 
@@ -174,332 +223,85 @@ const evaluatePresetCore = (
     return res;
   };
 
-  // =========================================================================
-  // STRATEGY 1: SAFE RECOVERY — Over 1 / Under 8
-  // =========================================================================
-  if (preset === 'OVER_1_UNDER_8_RECOVERY') {
-    const low100 = sumPct([0, 1]);
-    const high100 = sumPct([8, 9]);
-    const low15Pre = computeZonePct(preTrigger15, [0, 1]);
-    const high15Pre = computeZonePct(preTrigger15, [8, 9]);
+  const evaluateSide = (side: 'OVER' | 'UNDER') => {
+    const isOver = side === 'OVER';
+    const digit = isOver ? rule.overDigit : rule.underDigit;
+    const losingDigits = isOver ? rule.overLosingDigits : rule.underLosingDigits;
+    const losing100Pct = sumPct(losingDigits);
 
-    const overCap = wasArmed?.side === 'OVER' ? 23 : 20;
-    const underCap = wasArmed?.side === 'UNDER' ? 23 : 20;
+    const cap =
+      wasArmed?.side === side
+        ? rule.baseMaxLosingPct + rule.hysteresisBonus
+        : rule.baseMaxLosingPct;
 
-    const overOpen = low100 <= overCap && low15Pre <= 20;
-    const underOpen = high100 <= underCap && high15Pre <= 20;
-    const twoLowHits = [0, 1].includes(prev) && [0, 1].includes(curr);
-    const twoHighHits = [8, 9].includes(prev) && [8, 9].includes(curr);
+    const isOpen = losing100Pct <= cap;
+    if (!isOpen) return null;
 
-    const sidePref = preferredDigit === 8 ? 'UNDER' : 'OVER';
+    const isWinDigit = (d: number) => (isOver ? d > digit : d < digit);
+    const winCount8 = last8.filter(isWinDigit).length;
+    const lastTwoClean =
+      prev !== undefined && curr !== undefined && isWinDigit(prev) && isWinDigit(curr);
 
-    if (sidePref === 'OVER' && overOpen) {
-      const score = computeSetupConfidence(low100, 23, low15Pre, 20, twoLowHits, calm);
-      const ready = twoLowHits && score >= READY_CONFIDENCE_THRESHOLD;
-      return finish({
-        status: ready ? 'READY' : 'ARMED',
-        side: 'OVER',
-        digit: 1,
-        confidence: score,
-        headline: ready
-          ? `⚡ FIRE OVER 1 (${score}%)! 2x dip (${prev}->${curr}) | 100t: ${low100}%`
-          : `Armed OVER 1 (${score}%): 100t=${low100}%, pre-15t=${low15Pre}%. Waiting for 2x [0,1] dip`,
-        subtext: `0: ${pct(0)}% | 1: ${pct(1)}% | Pace: ${avgMs}ms`,
-      });
+    const noticeableTrend = last8.length === 8 && winCount8 >= 7 && lastTwoClean;
+    const confidence = computeSetupConfidence(
+      losing100Pct,
+      rule.baseMaxLosingPct + rule.hysteresisBonus,
+      winCount8,
+      noticeableTrend,
+      quiet
+    );
+
+    const isReady = quiet && noticeableTrend && confidence >= rule.minReadyScore;
+
+    const paceTag = quiet
+      ? `Quiet (${avgMs}ms, ±${jitterMs}ms)`
+      : `Choppy/Fast (${avgMs}ms, ±${jitterMs}ms)`;
+
+    const headline = isReady
+      ? `CLEAR ENTRY: ${side} ${digit} (${confidence}%) | Quiet & Trending (${winCount8}/8)`
+      : `Armed ${side} ${digit} (${confidence}%): 100t loss=${losing100Pct}% | Flow ${winCount8}/8 (${
+          quiet ? 'Quiet' : 'Waiting Quiet'
+        })`;
+
+    const subtext = `Last 2: ${prev ?? '-'} -> ${curr ?? '-'} | ${paceTag}`;
+
+    return {
+      status: (isReady ? 'READY' : 'ARMED') as 'READY' | 'ARMED',
+      side,
+      digit,
+      confidence,
+      headline,
+      subtext,
+    };
+  };
+
+  const overCandidate = evaluateSide('OVER');
+  const underCandidate = evaluateSide('UNDER');
+
+  if (overCandidate && underCandidate) {
+    // Pick whichever side has higher confidence; use preferredDigit only for exact ties
+    if (overCandidate.confidence > underCandidate.confidence) {
+      return finish(overCandidate);
     }
-
-    if (sidePref === 'UNDER' && underOpen) {
-      const score = computeSetupConfidence(high100, 23, high15Pre, 20, twoHighHits, calm);
-      const ready = twoHighHits && score >= READY_CONFIDENCE_THRESHOLD;
-      return finish({
-        status: ready ? 'READY' : 'ARMED',
-        side: 'UNDER',
-        digit: 8,
-        confidence: score,
-        headline: ready
-          ? `⚡ FIRE UNDER 8 (${score}%)! 2x spike (${prev}->${curr}) | 100t: ${high100}%`
-          : `Armed UNDER 8 (${score}%): 100t=${high100}%, pre-15t=${high15Pre}%. Waiting for 2x [8,9] spike`,
-        subtext: `8: ${pct(8)}% | 9: ${pct(9)}% | Pace: ${avgMs}ms`,
-      });
+    if (underCandidate.confidence > overCandidate.confidence) {
+      return finish(underCandidate);
     }
-
-    if (sidePref === 'OVER' && underOpen) {
-      return finish({
-        status: 'ARMED',
-        side: 'UNDER',
-        digit: 8,
-        confidence: 78,
-        headline: `Over 1 Blocked (100t=${low100}%), UNDER 8 Open (${high100}%) — Switch to 8`,
-        subtext: `8: ${pct(8)}% | 9: ${pct(9)}%`,
-      });
-    }
-
-    if (sidePref === 'UNDER' && overOpen) {
-      return finish({
-        status: 'ARMED',
-        side: 'OVER',
-        digit: 1,
-        confidence: 78,
-        headline: `Under 8 Blocked (100t=${high100}%), OVER 1 Open (${low100}%) — Switch to 1`,
-        subtext: `0: ${pct(0)}% | 1: ${pct(1)}%`,
-      });
-    }
-
-    return finish({
-      status: 'BLOCKED',
-      side: null,
-      digit: null,
-      confidence: 0,
-      headline: `Scanning: [0-1] 100t=${low100}% | [8-9] 100t=${high100}% (Need <= 20%)`,
-      subtext: 'Check Market Mode dropdown for OPEN indices',
-    });
+    return finish(preferredDigit === rule.underDigit ? underCandidate : overCandidate);
   }
 
-  // =========================================================================
-  // STRATEGY 2: RED RING + SKEW — Over 2 / Under 7
-  // =========================================================================
-  if (preset === 'OVER_2_UNDER_7_RED_CURSOR') {
-    const high100 = sumPct([7, 8, 9]);
-    const low100 = sumPct([0, 1, 2]);
-    const high15Pre = computeZonePct(preTrigger15, [7, 8, 9]);
-    const low15Pre = computeZonePct(preTrigger15, [0, 1, 2]);
+  if (overCandidate) return finish(overCandidate);
+  if (underCandidate) return finish(underCandidate);
 
-    const underCap = wasArmed?.side === 'UNDER' ? 32 : 29;
-    const overCap = wasArmed?.side === 'OVER' ? 32 : 29;
-
-    const underOpen = (high100 <= underCap && high15Pre <= 28) || (high100 <= 33 && high15Pre <= 20);
-    const overOpen = (low100 <= overCap && low15Pre <= 28) || (low100 <= 33 && low15Pre <= 20);
-
-    const underBounceTrigger = [7, 8, 9].includes(prev) && curr !== undefined && curr <= 6;
-    const overBounceTrigger = [0, 1, 2].includes(prev) && curr !== undefined && curr >= 3;
-
-    const sidePref = preferredDigit === 2 ? 'OVER' : 'UNDER';
-
-    if (sidePref === 'UNDER' && underOpen) {
-      const score = computeSetupConfidence(high100, 33, high15Pre, 28, underBounceTrigger, calm);
-      const ready = underBounceTrigger && score >= READY_CONFIDENCE_THRESHOLD;
-      return finish({
-        status: ready ? 'READY' : 'ARMED',
-        side: 'UNDER',
-        digit: 7,
-        confidence: score,
-        headline: ready
-          ? `⚡ FIRE UNDER 7 (${score}%)! Bounce (${prev}->${curr}) | 100t: ${high100}%`
-          : `Armed UNDER 7 (${score}%): 100t=${high100}%, pre-15t=${high15Pre}%. Waiting for [7-9] touch + <=6 bounce`,
-        subtext: `Last: ${prev ?? '-'} -> ${curr ?? '-'} | Pace: ${avgMs}ms`,
-      });
-    }
-
-    if (sidePref === 'OVER' && overOpen) {
-      const score = computeSetupConfidence(low100, 33, low15Pre, 28, overBounceTrigger, calm);
-      const ready = overBounceTrigger && score >= READY_CONFIDENCE_THRESHOLD;
-      return finish({
-        status: ready ? 'READY' : 'ARMED',
-        side: 'OVER',
-        digit: 2,
-        confidence: score,
-        headline: ready
-          ? `⚡ FIRE OVER 2 (${score}%)! Bounce (${prev}->${curr}) | 100t: ${low100}%`
-          : `Armed OVER 2 (${score}%): 100t=${low100}%, pre-15t=${low15Pre}%. Waiting for [0-2] touch + >=3 bounce`,
-        subtext: `Last: ${prev ?? '-'} -> ${curr ?? '-'} | Pace: ${avgMs}ms`,
-      });
-    }
-
-    if (sidePref === 'UNDER' && overOpen) {
-      return finish({
-        status: 'ARMED',
-        side: 'OVER',
-        digit: 2,
-        confidence: 76,
-        headline: `UNDER 7 Blocked ([7-9]=${high100}%), OVER 2 Open ([0-2]=${low100}%) — Switch to 2`,
-        subtext: `Pre-15t [0-2]: ${low15Pre}%`,
-      });
-    }
-
-    if (sidePref === 'OVER' && underOpen) {
-      return finish({
-        status: 'ARMED',
-        side: 'UNDER',
-        digit: 7,
-        confidence: 76,
-        headline: `OVER 2 Blocked ([0-2]=${low100}%), UNDER 7 Open ([7-9]=${high100}%) — Switch to 7`,
-        subtext: `Pre-15t [7-9]: ${high15Pre}%`,
-      });
-    }
-
-    return finish({
-      status: 'BLOCKED',
-      side: null,
-      digit: null,
-      confidence: 0,
-      headline: `Scanning: [7-9] 100t=${high100}% | [0-2] 100t=${low100}% (Need <= 29%)`,
-      subtext: 'Check Market Mode dropdown for OPEN indices',
-    });
-  }
-
-  // =========================================================================
-  // STRATEGY 3: STREAK + SKEW — Over 3 / Under 6
-  // =========================================================================
-  if (preset === 'OVER_3_UNDER_6_CONSECUTIVE') {
-    const low100 = sumPct([0, 1, 2, 3]);
-    const high100 = sumPct([6, 7, 8, 9]);
-    const low15Pre = computeZonePct(preTrigger15, [0, 1, 2, 3]);
-    const high15Pre = computeZonePct(preTrigger15, [6, 7, 8, 9]);
-
-    const overCap = wasArmed?.side === 'OVER' ? 40 : 37;
-    const underCap = wasArmed?.side === 'UNDER' ? 40 : 37;
-
-    const overOpen = low100 <= overCap && low15Pre <= 38;
-    const underOpen = high100 <= underCap && high15Pre <= 38;
-    const twoLow = [0, 1, 2, 3].includes(prev) && [0, 1, 2, 3].includes(curr);
-    const twoHigh = [6, 7, 8, 9].includes(prev) && [6, 7, 8, 9].includes(curr);
-
-    const sidePref = preferredDigit === 6 ? 'UNDER' : 'OVER';
-
-    if (sidePref === 'OVER' && overOpen) {
-      const score = computeSetupConfidence(low100, 40, low15Pre, 38, twoLow, calm);
-      const ready = twoLow && score >= READY_CONFIDENCE_THRESHOLD;
-      return finish({
-        status: ready ? 'READY' : 'ARMED',
-        side: 'OVER',
-        digit: 3,
-        confidence: score,
-        headline: ready
-          ? `⚡ FIRE OVER 3 (${score}%)! 2x Streak (${prev}->${curr}) | 100t: ${low100}%`
-          : `Armed OVER 3 (${score}%): 100t=${low100}%, pre-15t=${low15Pre}%. Waiting for 2x [0-3] streak`,
-        subtext: `Last: ${prev ?? '-'} -> ${curr ?? '-'}`,
-      });
-    }
-
-    if (sidePref === 'UNDER' && underOpen) {
-      const score = computeSetupConfidence(high100, 40, high15Pre, 38, twoHigh, calm);
-      const ready = twoHigh && score >= READY_CONFIDENCE_THRESHOLD;
-      return finish({
-        status: ready ? 'READY' : 'ARMED',
-        side: 'UNDER',
-        digit: 6,
-        confidence: score,
-        headline: ready
-          ? `⚡ FIRE UNDER 6 (${score}%)! 2x Streak (${prev}->${curr}) | 100t: ${high100}%`
-          : `Armed UNDER 6 (${score}%): 100t=${high100}%, pre-15t=${high15Pre}%. Waiting for 2x [6-9] streak`,
-        subtext: `Last: ${prev ?? '-'} -> ${curr ?? '-'}`,
-      });
-    }
-
-    if (sidePref === 'OVER' && underOpen) {
-      return finish({
-        status: 'ARMED',
-        side: 'UNDER',
-        digit: 6,
-        confidence: 75,
-        headline: `Over 3 Blocked ([0-3]=${low100}%), UNDER 6 Open ([6-9]=${high100}%) — Switch to 6`,
-        subtext: `Pre-15t [6-9]: ${high15Pre}%`,
-      });
-    }
-
-    if (sidePref === 'UNDER' && overOpen) {
-      return finish({
-        status: 'ARMED',
-        side: 'OVER',
-        digit: 3,
-        confidence: 75,
-        headline: `Under 6 Blocked ([6-9]=${high100}%), OVER 3 Open ([0-3]=${low100}%) — Switch to 3`,
-        subtext: `Pre-15t [0-3]: ${low15Pre}%`,
-      });
-    }
-
-    return finish({
-      status: 'BLOCKED',
-      side: null,
-      digit: null,
-      confidence: 0,
-      headline: `Scanning: [0-3] 100t=${low100}% | [6-9] 100t=${high100}% (Need <= 37%)`,
-      subtext: 'Check Market Mode dropdown for OPEN indices',
-    });
-  }
-
-  // =========================================================================
-  // STRATEGY 4: MOMENTUM BREAK — Over 4 / Under 5
-  // =========================================================================
-  const upper100 = sumPct([5, 6, 7, 8, 9]);
-  const lower100 = sumPct([0, 1, 2, 3, 4]);
-  const upper15Pre = computeZonePct(preTrigger15, [5, 6, 7, 8, 9]);
-  const lower15Pre = computeZonePct(preTrigger15, [0, 1, 2, 3, 4]);
-
-  const overFloor = wasArmed?.side === 'OVER' ? 52 : 55;
-  const underFloor = wasArmed?.side === 'UNDER' ? 52 : 55;
-
-  const overMomOpen = upper100 >= overFloor && upper15Pre >= 50;
-  const underMomOpen = lower100 >= underFloor && lower15Pre >= 50;
-  const upperBreak =
-    d3 !== undefined && prev !== undefined && curr !== undefined && d3 <= 4 && prev <= 4 && curr >= 5;
-  const lowerBreak =
-    d3 !== undefined && prev !== undefined && curr !== undefined && d3 >= 5 && prev >= 5 && curr <= 4;
-
-  const sidePref = preferredDigit === 5 ? 'UNDER' : 'OVER';
-
-  if (sidePref === 'OVER' && overMomOpen) {
-    // Invert dominance deficit so higher dominance gives a higher score
-    const deficitCap = Math.max(0, 65 - upper100);
-    const score = computeSetupConfidence(deficitCap, 13, Math.max(0, 60 - upper15Pre), 10, upperBreak, calm);
-    const ready = upperBreak && score >= READY_CONFIDENCE_THRESHOLD;
-    return finish({
-      status: ready ? 'READY' : 'ARMED',
-      side: 'OVER',
-      digit: 4,
-      confidence: score,
-      headline: ready
-        ? `⚡ FIRE OVER 4 (${score}%)! Break (${d3}->${prev}->${curr}) | 100t: ${upper100}%`
-        : `Armed OVER 4 (${score}%): [5-9] 100t=${upper100}%, pre-15t=${upper15Pre}%. Waiting for 2 low + break >=5`,
-      subtext: `Last 3: ${d3 ?? '-'} -> ${prev ?? '-'} -> ${curr ?? '-'}`,
-    });
-  }
-
-  if (sidePref === 'UNDER' && underMomOpen) {
-    const deficitCap = Math.max(0, 65 - lower100);
-    const score = computeSetupConfidence(deficitCap, 13, Math.max(0, 60 - lower15Pre), 10, lowerBreak, calm);
-    const ready = lowerBreak && score >= READY_CONFIDENCE_THRESHOLD;
-    return finish({
-      status: ready ? 'READY' : 'ARMED',
-      side: 'UNDER',
-      digit: 5,
-      confidence: score,
-      headline: ready
-        ? `⚡ FIRE UNDER 5 (${score}%)! Break (${d3}->${prev}->${curr}) | 100t: ${lower100}%`
-        : `Armed UNDER 5 (${score}%): [0-4] 100t=${lower100}%, pre-15t=${lower15Pre}%. Waiting for 2 high + break <=4`,
-      subtext: `Last 3: ${d3 ?? '-'} -> ${prev ?? '-'} -> ${curr ?? '-'}`,
-    });
-  }
-
-  if (sidePref === 'OVER' && underMomOpen) {
-    return finish({
-      status: 'ARMED',
-      side: 'UNDER',
-      digit: 5,
-      confidence: 75,
-      headline: `Over 4 Blocked ([5-9]=${upper100}%), UNDER 5 Open ([0-4]=${lower100}%) — Switch to 5`,
-      subtext: `Pre-15t [0-4]: ${lower15Pre}%`,
-    });
-  }
-
-  if (sidePref === 'UNDER' && overMomOpen) {
-    return finish({
-      status: 'ARMED',
-      side: 'OVER',
-      digit: 4,
-      confidence: 75,
-      headline: `Under 5 Blocked ([0-4]=${lower100}%), OVER 4 Open ([5-9]=${upper100}%) — Switch to 4`,
-      subtext: `Pre-15t [5-9]: ${upper15Pre}%`,
-    });
-  }
+  const overLoss = sumPct(rule.overLosingDigits);
+  const underLoss = sumPct(rule.underLosingDigits);
 
   return finish({
     status: 'BLOCKED',
     side: null,
     digit: null,
     confidence: 0,
-    headline: `Scanning: [5-9] 100t=${upper100}% | [0-4] 100t=${lower100}% (Need >= 55%)`,
-    subtext: 'Check Market Mode dropdown for OPEN indices',
+    headline: `Scanning: OVER ${rule.overDigit} loss=${overLoss}% | UNDER ${rule.underDigit} loss=${underLoss}% (Need <= ${rule.baseMaxLosingPct}%)`,
+    subtext: `Cadence: ${avgMs}ms (jitter ±${jitterMs}ms) | Check OPEN indices`,
   });
 };
 
@@ -522,7 +324,7 @@ const handleManualSocketMessage = (event: MessageEvent) => {
         const delta = now - lastTickTime[sym];
         if (delta > 150 && delta < 5000) {
           if (!globalTickIntervals[sym]) globalTickIntervals[sym] = [];
-          globalTickIntervals[sym] = [...globalTickIntervals[sym].slice(-5), delta];
+          globalTickIntervals[sym] = [...globalTickIntervals[sym].slice(-7), delta];
         }
       }
 
@@ -806,7 +608,7 @@ export function useManualMultiStream(
     return { digit, percent, trend };
   });
 
-  // 4. Evaluate active strategy signal with 1-Tick Hold Latch (avoids stale late entries)
+  // 4. Evaluate active strategy signal with 3-to-4 Tick Adverse-Protected Latch
   const evaluateSignal = (): StrategySignal => {
     if (cooldownTicksRemaining > 0) {
       signalLatchRef.current = null;
@@ -835,16 +637,17 @@ export function useManualMultiStream(
     if (
       signalLatchRef.current &&
       (signalLatchRef.current.symbol !== activeSymbol ||
-        signalLatchRef.current.preset !== preset ||
-        signalLatchRef.current.digit !== targetDigit)
+        signalLatchRef.current.preset !== preset)
     ) {
       signalLatchRef.current = null;
     }
 
     const res = evaluatePresetCore(fullBuffer, preset, targetDigit, activeSymbol);
+    const hasNewTick =
+      !signalLatchRef.current || fullBuffer.length > signalLatchRef.current.lastBufferLen;
 
-    // Latch fresh signal for 1 extra tick (~2s on plain indices) so you don't click late
-    if (res.status === 'READY' && res.side && res.digit !== null) {
+    // Only initialize or reset the latch when a new tick has actually arrived
+    if (res.status === 'READY' && res.side && res.digit !== null && hasNewTick) {
       signalLatchRef.current = {
         symbol: activeSymbol,
         preset,
@@ -853,7 +656,7 @@ export function useManualMultiStream(
         confidence: res.confidence,
         headline: res.headline,
         subtext: res.subtext,
-        ticksLeft: 1,
+        ticksLeft: activeSymbol.startsWith('1HZ') ? 4 : 3,
         lastBufferLen: fullBuffer.length,
       };
     } else if (signalLatchRef.current) {
