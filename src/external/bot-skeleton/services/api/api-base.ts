@@ -250,13 +250,17 @@ class APIBase {
 
     unsubscribeAllSubscriptions = () => {
         this.current_auth_subscriptions?.forEach(subscription_promise => {
-            subscription_promise.then(({ subscription }) => {
-                if (subscription?.id) {
-                    this.api?.send({
-                        forget: subscription.id,
-                    });
-                }
-            });
+            Promise.resolve(subscription_promise)
+                .then(({ subscription }) => {
+                    if (subscription?.id) {
+                        this.api?.send({
+                            forget: subscription.id,
+                        });
+                    }
+                })
+                .catch(() => {
+                    // Ignore already-failed subscription promises during teardown
+                });
         });
         this.current_auth_subscriptions = [];
     };
@@ -270,7 +274,9 @@ class APIBase {
             currentClientStore.setIsAccountRegenerating(false);
         }
 
-        this.handleTokenExchangeIfNeeded();
+        void this.handleTokenExchangeIfNeeded().catch(err => {
+            console.warn('[APIBase] Token exchange/authorization handled safely:', err);
+        });
     }
 
     private async handleTokenExchangeIfNeeded() {
@@ -444,7 +450,12 @@ class APIBase {
         const hasAccountID = V2GetActiveAccountId();
 
         if (!this.has_active_symbols && !hasAccountID) {
-            this.active_symbols_promise = this.getActiveSymbols().then(() => undefined);
+            this.active_symbols_promise = this.getActiveSymbols()
+                .then(() => undefined)
+                .catch(err => {
+                    console.warn('[APIBase] Initial getActiveSymbols rejected safely:', err);
+                    return undefined;
+                });
         }
 
         this.initEventListeners();
@@ -501,7 +512,9 @@ class APIBase {
                 localStorage.removeItem('clientAccounts');
             }
 
-            this.init(true);
+            void this.init(true).catch(err => {
+                console.warn('[APIBase] Reconnect init rejected safely:', err);
+            });
         }
     };
 
@@ -645,9 +658,14 @@ class APIBase {
             if (this.has_active_symbols) {
                 this.toggleRunButton(false);
             } else {
-                this.active_symbols_promise = this.getActiveSymbols();
+                this.active_symbols_promise = this.getActiveSymbols().catch(err => {
+                    console.warn('[APIBase] Post-auth getActiveSymbols rejected safely:', err);
+                    return undefined;
+                });
             }
-            this.subscribe();
+            void this.subscribe().catch(err => {
+                console.warn('[APIBase] Stream subscribe rejected safely:', err);
+            });
         } catch (e) {
             this.is_authorized = false;
             clearAuthData();
