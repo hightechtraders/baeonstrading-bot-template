@@ -505,10 +505,22 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                                   </block>
                                 </value>
                                 <value name="B">
-                                  <block type="logic_compare">
+                                  <block type="logic_compare" id="post_recovery_lock_gte">
                                     <field name="OP">GTE</field>
                                     <value name="A"><block type="variables_get"><field name="VAR" id="var_totalProfit">totalProfit</field></block></value>
-                                    <value name="B"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
+                                    <value name="B">
+                                      <block type="math_arithmetic">
+                                        <field name="OP">DIVIDE</field>
+                                        <value name="A">
+                                          <block type="math_arithmetic">
+                                            <field name="OP">ADD</field>
+                                            <value name="A"><block type="variables_get"><field name="VAR" id="var_stake">stake</field></block></value>
+                                            <value name="B"><block type="variables_get"><field name="VAR" id="var_takeProfit">takeProfit</field></block></value>
+                                          </block>
+                                        </value>
+                                        <value name="B"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+                                      </block>
+                                    </value>
                                   </block>
                                 </value>
                               </block>
@@ -820,14 +832,18 @@ const AppWrapper = observer(() => {
         if (current_bot_profit >= takeProfitTarget) {
             free_bot_alert_fired.current = true;
             if (is_bot_running) stopBot?.();
-            AudioAlerts.showModal('PROFIT', current_bot_profit, takeProfitTarget, current_bot_runs);
+            AudioAlerts.showModal('PROFIT', current_bot_profit, takeProfitTarget, current_bot_runs, {
+                reason: 'TARGET_PROFIT',
+            });
             return;
         }
 
         if (current_bot_profit <= -stopLossLimit) {
             free_bot_alert_fired.current = true;
             if (is_bot_running) stopBot?.();
-            AudioAlerts.showModal('LOSS', current_bot_profit, stopLossLimit, current_bot_runs);
+            AudioAlerts.showModal('LOSS', current_bot_profit, stopLossLimit, current_bot_runs, {
+                reason: 'STOP_LOSS',
+            });
             return;
         }
 
@@ -845,16 +861,27 @@ const AppWrapper = observer(() => {
                 if (finalRuns === 0) return;
 
                 const baseStake = getBlocklyNumberVar('init_stake', 0.35, 'stake');
+                const postRecoveryFloor = Number(((baseStake + takeProfitTarget) / 2).toFixed(4));
                 const hadRecoveryLoss =
                     Number(latestStats.lost_contracts ?? 0) > 0 ||
                     txList.some((tx: any) => Number(tx?.profit ?? tx?.contract_info?.profit ?? 0) < 0);
 
-                if (finalProfit >= takeProfitTarget || (hadRecoveryLoss && finalProfit >= baseStake)) {
+                if (finalProfit >= takeProfitTarget) {
                     free_bot_alert_fired.current = true;
-                    AudioAlerts.showModal('PROFIT', finalProfit, takeProfitTarget, finalRuns);
+                    AudioAlerts.showModal('PROFIT', finalProfit, takeProfitTarget, finalRuns, {
+                        reason: 'TARGET_PROFIT',
+                    });
+                } else if (hadRecoveryLoss && finalProfit >= postRecoveryFloor) {
+                    free_bot_alert_fired.current = true;
+                    AudioAlerts.showModal('PROFIT', finalProfit, takeProfitTarget, finalRuns, {
+                        reason: 'POST_RECOVERY_LOCK',
+                        postRecoveryFloor,
+                    });
                 } else if (finalProfit <= -stopLossLimit) {
                     free_bot_alert_fired.current = true;
-                    AudioAlerts.showModal('LOSS', finalProfit, stopLossLimit, finalRuns);
+                    AudioAlerts.showModal('LOSS', finalProfit, stopLossLimit, finalRuns, {
+                        reason: 'STOP_LOSS',
+                    });
                 }
             }, 350);
 
