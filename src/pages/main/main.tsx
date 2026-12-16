@@ -871,11 +871,12 @@ const AppWrapper = observer(() => {
                     AudioAlerts.showModal('PROFIT', finalProfit, takeProfitTarget, finalRuns, {
                         reason: 'TARGET_PROFIT',
                     });
-                } else if (hadRecoveryLoss && finalProfit >= postRecoveryFloor) {
+                } else if (hadRecoveryLoss && finalProfit > 0) {
                     free_bot_alert_fired.current = true;
                     AudioAlerts.showModal('PROFIT', finalProfit, takeProfitTarget, finalRuns, {
                         reason: 'POST_RECOVERY_LOCK',
                         postRecoveryFloor,
+                        reachedLockFloor: finalProfit >= postRecoveryFloor,
                     });
                 } else if (finalProfit <= -stopLossLimit) {
                     free_bot_alert_fired.current = true;
