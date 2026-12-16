@@ -19,6 +19,7 @@ export const SCANNER_SYMBOLS = [
 ];
 
 const subscribedSymbols = new Set<string>();
+const inFlightSymbols = new Set<string>();
 const lastTickTimestamp: Record<string, number> = {};
 let activeSocketRef: WebSocket | null = null;
 let isBootstrapping = false;
@@ -42,10 +43,40 @@ const handleGlobalMessage = (event: MessageEvent) => {
   }
 };
 
+const isSocketReady = (): boolean => {
+  const api = api_base?.api;
+  if (!api || typeof api.send !== 'function') return false;
+  const conn = api.connection;
+  if (!conn) return true;
+  return conn.readyState === WebSocket.OPEN;
+};
+
+const safeSubscribeSymbol = async (sym: string): Promise<void> => {
+  if (subscribedSymbols.has(sym) || inFlightSymbols.has(sym)) return;
+  if (!isSocketReady()) return;
+
+  inFlightSymbols.add(sym);
+  try {
+    await api_base.api.send({ ticks: sym, subscribe: 1 });
+    subscribedSymbols.add(sym);
+    lastTickTimestamp[sym] = Date.now();
+  } catch (err: any) {
+    if (err?.error?.code === 'AlreadySubscribed') {
+      subscribedSymbols.add(sym);
+      lastTickTimestamp[sym] = Date.now();
+    } else {
+      console.warn(`[AI Scanner]: Failed subscribing to ${sym}:`, err?.error?.message || err);
+    }
+  } finally {
+    inFlightSymbols.delete(sym);
+  }
+};
+
 export const useScannerFeed = () => {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let isMounted = true;
+    let isWatchdogRunning = false;
 
     const ensureSocketListener = () => {
       const currentSocket = api_base?.api?.connection;
@@ -61,69 +92,60 @@ export const useScannerFeed = () => {
     };
 
     const setupFeed = async () => {
-      while (!api_base?.api) {
-        await new Promise(resolve => setTimeout(resolve, 200));
-        if (!isMounted) return;
-      }
-
-      ensureSocketListener();
-
-      if (isBootstrapping) return;
-      isBootstrapping = true;
-
       try {
-        for (const sym of SCANNER_SYMBOLS) {
-          if (!isMounted) break;
-          if (subscribedSymbols.has(sym)) continue;
-
-          try {
-            await api_base.api.send({
-              ticks: sym,
-              subscribe: 1,
-            });
-            subscribedSymbols.add(sym);
-            lastTickTimestamp[sym] = Date.now();
-          } catch (err: any) {
-            if (err?.error?.code === 'AlreadySubscribed') {
-              subscribedSymbols.add(sym);
-              lastTickTimestamp[sym] = Date.now();
-            } else {
-              console.warn(`[AI Scanner]: Failed subscribing to ${sym}:`, err?.error?.message || err);
-            }
-          }
-
-          // 250ms stagger prevents Deriv rate-limit drops
-          await new Promise(resolve => setTimeout(resolve, 250));
+        while (!isSocketReady()) {
+          await new Promise(resolve => setTimeout(resolve, 200));
+          if (!isMounted) return;
         }
-      } finally {
-        isBootstrapping = false;
+
+        ensureSocketListener();
+
+        if (isBootstrapping) return;
+        isBootstrapping = true;
+
+        try {
+          for (const sym of SCANNER_SYMBOLS) {
+            if (!isMounted) break;
+            if (subscribedSymbols.has(sym)) continue;
+
+            await safeSubscribeSymbol(sym);
+
+            // 250ms stagger prevents Deriv rate-limit drops
+            await new Promise(resolve => setTimeout(resolve, 250));
+          }
+        } finally {
+          isBootstrapping = false;
+        }
+      } catch (err) {
+        console.warn('[AI Scanner]: setupFeed error caught:', err);
       }
     };
 
-    setupFeed();
+    void setupFeed();
 
     // Watchdog: re-attach listener if socket changed & auto-heal any feed silent > 8s
-    const watchdog = setInterval(async () => {
-      if (!api_base?.api) return;
-      ensureSocketListener();
+    const watchdog = setInterval(() => {
+      if (!isMounted || isWatchdogRunning || !isSocketReady()) return;
+      isWatchdogRunning = true;
 
-      const now = Date.now();
-      for (const sym of SCANNER_SYMBOLS) {
-        const lastSeen = lastTickTimestamp[sym] || 0;
-        if (!subscribedSymbols.has(sym) || (lastSeen > 0 && now - lastSeen > 8000)) {
-          subscribedSymbols.delete(sym);
-          try {
-            await api_base.api.send({ ticks: sym, subscribe: 1 });
-            subscribedSymbols.add(sym);
-            lastTickTimestamp[sym] = Date.now();
-          } catch (err: any) {
-            if (err?.error?.code === 'AlreadySubscribed') {
-              subscribedSymbols.add(sym);
-              lastTickTimestamp[sym] = Date.now();
+      void (async () => {
+        try {
+          ensureSocketListener();
+          const now = Date.now();
+          for (const sym of SCANNER_SYMBOLS) {
+            if (!isMounted) break;
+            const lastSeen = lastTickTimestamp[sym] || 0;
+            if (!subscribedSymbols.has(sym) || (lastSeen > 0 && now - lastSeen > 8000)) {
+              subscribedSymbols.delete(sym);
+              await safeSubscribeSymbol(sym);
             }
           }
+        } catch (err) {
+          console.warn('[AI Scanner]: watchdog error caught:', err);
+        } finally {
+          isWatchdogRunning = false;
         }
-      }
+      })();
     }, 3000);
 
     return () => {
