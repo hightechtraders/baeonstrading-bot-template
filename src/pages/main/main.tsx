@@ -721,49 +721,53 @@ const AppWrapper = observer(() => {
         const maxAttempts = 12;
 
         const resetWorkspaceOnly = async () => {
-            if (cancelled || pending_free_bot_load) return;
+            try {
+                if (cancelled || pending_free_bot_load) return;
 
-            const Blockly = (window as any).Blockly;
-            const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
-            const blocks = ws?.getAllBlocks?.(false) || [];
+                const Blockly = (window as any).Blockly;
+                const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
+                const blocks = ws?.getAllBlocks?.(false) || [];
 
-            const hasStaleBlocks =
-                blocks.some((b: any) => b?.id === 'trade_def_sniper') ||
-                blocks.length > 10;
+                const hasStaleBlocks =
+                    blocks.some((b: any) => b?.id === 'trade_def_sniper') ||
+                    blocks.length > 10;
 
-            if (hasStaleBlocks && ws) {
-                const lm = load_modal as any;
-                const bs = blockly_store as any;
+                if (hasStaleBlocks && ws) {
+                    const lm = load_modal as any;
+                    const bs = blockly_store as any;
 
-                if (typeof bs?.resetWorkspace === 'function') {
-                    await bs.resetWorkspace();
-                } else if (typeof lm?.resetBotBuilder === 'function') {
-                    await lm.resetBotBuilder();
-                } else if (typeof lm?.onResetComplete === 'function') {
-                    lm.onResetComplete();
-                } else {
-                    const defaultXml =
-                        (window as any).__DBOT_DEFAULT_XML__ ||
-                        bs?.default_xml ||
-                        lm?.default_strategy_xml;
-                    const xmlDom = defaultXml ? parseXmlToDom(defaultXml, Blockly) : null;
-                    if (xmlDom && typeof Blockly?.Xml?.domToWorkspace === 'function') {
-                        ws.clear?.();
-                        Blockly.Xml.domToWorkspace(xmlDom, ws);
-                        ws.cleanUp?.();
-                        ws.render?.();
+                    if (typeof bs?.resetWorkspace === 'function') {
+                        await bs.resetWorkspace();
+                    } else if (typeof lm?.resetBotBuilder === 'function') {
+                        await lm.resetBotBuilder();
+                    } else if (typeof lm?.onResetComplete === 'function') {
+                        lm.onResetComplete();
+                    } else {
+                        const defaultXml =
+                            (window as any).__DBOT_DEFAULT_XML__ ||
+                            bs?.default_xml ||
+                            lm?.default_strategy_xml;
+                        const xmlDom = defaultXml ? parseXmlToDom(defaultXml, Blockly) : null;
+                        if (xmlDom && typeof Blockly?.Xml?.domToWorkspace === 'function') {
+                            ws.clear?.();
+                            Blockly.Xml.domToWorkspace(xmlDom, ws);
+                            ws.cleanUp?.();
+                            ws.render?.();
+                        }
                     }
+                    setActiveFreeBotId(null);
                 }
-                setActiveFreeBotId(null);
-            }
 
-            attempts += 1;
-            if (attempts < maxAttempts && !cancelled) {
-                setTimeout(resetWorkspaceOnly, 250);
+                attempts += 1;
+                if (attempts < maxAttempts && !cancelled) {
+                    setTimeout(resetWorkspaceOnly, 250);
+                }
+            } catch (err) {
+                console.warn('[Main] Workspace reset error caught:', err);
             }
         };
 
-        resetWorkspaceOnly();
+        void resetWorkspaceOnly();
         has_cleared_initial_workspace.current = true;
 
         return () => {
@@ -1236,40 +1240,48 @@ const AppWrapper = observer(() => {
         let timerId: ReturnType<typeof setTimeout> | null = null;
 
         const tryInject = async () => {
-            if (cancelled) return;
-            const loaded = await injectCustomFreeBotXml(
-                pending_free_bot_load.symbol,
-                pending_free_bot_load.prediction,
-                pending_free_bot_load.strategyName
-            );
-            if (cancelled) return;
+            try {
+                if (cancelled) return;
+                const loaded = await injectCustomFreeBotXml(
+                    pending_free_bot_load.symbol,
+                    pending_free_bot_load.prediction,
+                    pending_free_bot_load.strategyName
+                );
+                if (cancelled) return;
 
-            if (loaded) {
-                setTimeout(async () => {
-                    if (cancelled) return;
-                    const Blockly = (window as any).Blockly;
-                    const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
-                    const survived = ws
-                        ?.getAllBlocks?.(false)
-                        ?.some((b: any) => b?.id === 'trade_def_sniper');
-                    if (!survived) {
-                        await injectCustomFreeBotXml(
-                            pending_free_bot_load.symbol,
-                            pending_free_bot_load.prediction,
-                            pending_free_bot_load.strategyName
-                        );
-                    }
-                    setActiveFreeBotId(pending_free_bot_load.id);
+                if (loaded) {
+                    setTimeout(async () => {
+                        try {
+                            if (cancelled) return;
+                            const Blockly = (window as any).Blockly;
+                            const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
+                            const survived = ws
+                                ?.getAllBlocks?.(false)
+                                ?.some((b: any) => b?.id === 'trade_def_sniper');
+                            if (!survived) {
+                                await injectCustomFreeBotXml(
+                                    pending_free_bot_load.symbol,
+                                    pending_free_bot_load.prediction,
+                                    pending_free_bot_load.strategyName
+                                );
+                            }
+                            setActiveFreeBotId(pending_free_bot_load.id);
+                            setPendingFreeBotLoad(null);
+                        } catch (err) {
+                            console.warn('[Main] Free bot re-injection error caught:', err);
+                        }
+                    }, 700);
+                    return;
+                }
+
+                attempts += 1;
+                if (attempts < maxAttempts) {
+                    timerId = setTimeout(tryInject, 300);
+                } else {
                     setPendingFreeBotLoad(null);
-                }, 700);
-                return;
-            }
-
-            attempts += 1;
-            if (attempts < maxAttempts) {
-                timerId = setTimeout(tryInject, 300);
-            } else {
-                setPendingFreeBotLoad(null);
+                }
+            } catch (err) {
+                console.warn('[Main] Free bot injection error caught:', err);
             }
         };
 
@@ -1392,11 +1404,15 @@ const AppWrapper = observer(() => {
     }, [active_tab, centerTabInContainer, isDesktop]);
 
     const handleLoginGeneration = async () => {
-        const oauthUrl = await generateOAuthURL();
-        if (oauthUrl) {
-            window.location.replace(oauthUrl);
-        } else {
-            console.error('Failed to generate OAuth URL');
+        try {
+            const oauthUrl = await generateOAuthURL();
+            if (oauthUrl) {
+                window.location.replace(oauthUrl);
+            } else {
+                console.error('Failed to generate OAuth URL');
+            }
+        } catch (err) {
+            console.error('Failed to generate OAuth URL:', err);
         }
     };
 
