@@ -9,6 +9,7 @@ export interface BreakerModalOptions {
   reason?: BreakerTriggerReason;
   triggerLabel?: string;
   postRecoveryFloor?: number;
+  reachedLockFloor?: boolean;
 }
 
 export class AudioAlerts {
@@ -99,6 +100,12 @@ export class AudioAlerts {
 
     const isPostRecovery = resolvedReason === 'POST_RECOVERY_LOCK';
     const dynamicFloor = options?.postRecoveryFloor;
+    const isAtOrAboveFloor =
+      options?.reachedLockFloor !== undefined
+        ? options.reachedLockFloor
+        : dynamicFloor !== undefined
+          ? balance + 1e-6 >= dynamicFloor
+          : true;
 
     const primaryColor = isProfit ? '#2ed479' : '#ff4a62';
     const accentBadgeColor = isPostRecovery ? '#00f0ff' : primaryColor;
@@ -114,7 +121,9 @@ export class AudioAlerts {
       ? `Max drawdown limit (-$${Math.abs(limit).toFixed(2)}) reached — trading halted.`
       : isPostRecovery
         ? dynamicFloor !== undefined
-          ? `Stopped after recovery (+$${balance.toFixed(2)} >= $${dynamicFloor.toFixed(2)} stake floor) before $${limit.toFixed(2)} target.`
+          ? isAtOrAboveFloor
+            ? `Stopped after recovery (+$${balance.toFixed(2)} at or above $${dynamicFloor.toFixed(2)} floor) before $${limit.toFixed(2)} target.`
+            : `Stopped after recovery (+$${balance.toFixed(2)}, below $${dynamicFloor.toFixed(2)} floor) before $${limit.toFixed(2)} target.`
           : `Profit locked after recovery (+$${balance.toFixed(2)}) before $${limit.toFixed(2)} target.`
         : `Session take-profit target ($${limit.toFixed(2)}) reached.`;
 
@@ -122,7 +131,7 @@ export class AudioAlerts {
       options?.triggerLabel ??
       (isPostRecovery
         ? dynamicFloor !== undefined
-          ? `Post-Recovery >= $${dynamicFloor.toFixed(2)} (Cap $${limit.toFixed(2)})`
+          ? `Post-Recovery Floor $${dynamicFloor.toFixed(2)} (Cap $${limit.toFixed(2)})`
           : `Post-Recovery Lock (Cap $${limit.toFixed(2)})`
         : `$${limit.toFixed(2)}`);
 
