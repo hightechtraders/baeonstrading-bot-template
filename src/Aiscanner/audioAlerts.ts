@@ -190,17 +190,17 @@ export class AudioAlerts {
       </h2>
       <p style="color: #6c718c; font-size: 11px; margin: 0 0 20px 0;">${subtitleText}</p>
       <div style="background: #141824; border: 1px solid #1e2335; border-radius: 8px; padding: 12px; margin-bottom: 20px; display: flex; flex-direction: column; gap: 8px;">
-        <div style="display: flex; justify-content: space-between; font-size: 12px;">
-          <span style="color: #6c718c;">Session Balance:</span>
-          <span style="font-weight: bold; color: ${primaryColor};">${isProfit ? '+' : '-'}$${Math.abs(balance).toFixed(2)}</span>
+        <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 12px;">
+          <span style="color: #6c718c; white-space: nowrap; flex-shrink: 0;">Session Balance:</span>
+          <span style="font-weight: bold; color: ${primaryColor}; text-align: right;">${isProfit ? '+' : '-'}$${Math.abs(balance).toFixed(2)}</span>
         </div>
-        <div style="display: flex; justify-content: space-between; font-size: 12px;">
-          <span style="color: #6c718c;">Stop Reason:</span>
-          <span style="font-weight: bold; color: #ffffff;">${triggerDisplay}</span>
+        <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 12px;">
+          <span style="color: #6c718c; white-space: nowrap; flex-shrink: 0;">Stop Reason:</span>
+          <span style="font-weight: bold; color: #ffffff; text-align: right;">${triggerDisplay}</span>
         </div>
-        <div style="display: flex; justify-content: space-between; font-size: 12px;">
-          <span style="color: #6c718c;">Total Cycle Runs:</span>
-          <span style="font-weight: bold; color: #f5a623;">${activeRunsCount} Cycles</span>
+        <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 12px;">
+          <span style="color: #6c718c; white-space: nowrap; flex-shrink: 0;">Total Cycle Runs:</span>
+          <span style="font-weight: bold; color: #f5a623; text-align: right;">${activeRunsCount} Cycles</span>
         </div>
       </div>
       <button id="close-breaker-modal-btn" style="width: 100%; background: #1c2035; border: 1px solid #2d3450; color: #ffffff; padding: 12px; font-size: 12px; font-weight: bold; border-radius: 6px; cursor: pointer;">
