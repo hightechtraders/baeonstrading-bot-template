@@ -8,6 +8,7 @@ export type BreakerTriggerReason =
 export interface BreakerModalOptions {
   reason?: BreakerTriggerReason;
   triggerLabel?: string;
+  postRecoveryFloor?: number;
 }
 
 export class AudioAlerts {
@@ -16,7 +17,8 @@ export class AudioAlerts {
   private static getAudioContext(): AudioContext | null {
     try {
       const AudioCtx =
-        window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
 
       if (!this.audioContext || this.audioContext.state === 'closed') {
@@ -87,7 +89,16 @@ export class AudioAlerts {
     if (existingModal) existingModal.remove();
 
     const isProfit = type === 'PROFIT';
-    const isPostRecovery = isProfit && options?.reason === 'POST_RECOVERY_LOCK';
+    // Auto-detect post-recovery early exit when profit stops below the full takeProfit limit
+    const inferredPostRecovery =
+      isProfit && !options?.reason && balance > 0 && limit > 0 && balance + 0.005 < limit;
+
+    const resolvedReason: BreakerTriggerReason = !isProfit
+      ? 'STOP_LOSS'
+      : options?.reason ?? (inferredPostRecovery ? 'POST_RECOVERY_LOCK' : 'TARGET_PROFIT');
+
+    const isPostRecovery = resolvedReason === 'POST_RECOVERY_LOCK';
+    const dynamicFloor = options?.postRecoveryFloor;
 
     const primaryColor = isProfit ? '#2ed479' : '#ff4a62';
     const accentBadgeColor = isPostRecovery ? '#00f0ff' : primaryColor;
@@ -99,13 +110,21 @@ export class AudioAlerts {
         ? 'Post-Recovery Circuit Breaker'
         : 'Target Profit Breach';
 
-    const subtitleText = isPostRecovery
-      ? `Profit locked above $${limit.toFixed(2)} after recovery to prevent give-back.`
-      : 'Automated circuit breaker deployed.';
+    const subtitleText = !isProfit
+      ? `Max drawdown limit (-$${Math.abs(limit).toFixed(2)}) reached — trading halted.`
+      : isPostRecovery
+        ? dynamicFloor !== undefined
+          ? `Stopped after recovery (+$${balance.toFixed(2)} >= $${dynamicFloor.toFixed(2)} stake floor) before $${limit.toFixed(2)} target.`
+          : `Profit locked after recovery (+$${balance.toFixed(2)}) before $${limit.toFixed(2)} target.`
+        : `Session take-profit target ($${limit.toFixed(2)}) reached.`;
 
     const triggerDisplay =
       options?.triggerLabel ??
-      (isPostRecovery ? `Post-Recovery > $${limit.toFixed(2)}` : `$${limit.toFixed(2)}`);
+      (isPostRecovery
+        ? dynamicFloor !== undefined
+          ? `Post-Recovery >= $${dynamicFloor.toFixed(2)} (Cap $${limit.toFixed(2)})`
+          : `Post-Recovery Lock (Cap $${limit.toFixed(2)})`
+        : `$${limit.toFixed(2)}`);
 
     this.playChime(isProfit ? 'SUCCESS_RISE' : 'ALERT_ECHO');
 
@@ -167,7 +186,7 @@ export class AudioAlerts {
           <span style="font-weight: bold; color: ${primaryColor};">${isProfit ? '+' : '-'}$${Math.abs(balance).toFixed(2)}</span>
         </div>
         <div style="display: flex; justify-content: space-between; font-size: 12px;">
-          <span style="color: #6c718c;">Trigger Target:</span>
+          <span style="color: #6c718c;">Stop Reason:</span>
           <span style="font-weight: bold; color: #ffffff;">${triggerDisplay}</span>
         </div>
         <div style="display: flex; justify-content: space-between; font-size: 12px;">
