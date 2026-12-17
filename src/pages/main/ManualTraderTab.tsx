@@ -590,11 +590,6 @@ export default function ManualTraderTab() {
             ? '#f43f5e'
             : '#00a86b',
       }
-    : isEntryConfirmed
-    ? {
-        background: 'rgba(0, 168, 107, 0.24)',
-        border: '2px solid #00f0ff',
-      }
     : undefined;
 
   return (
@@ -602,18 +597,18 @@ export default function ManualTraderTab() {
       <style>{`
         @keyframes cleanEntryBannerFlash {
           0%, 100% {
-            background: rgba(0, 168, 107, 0.22);
-            border-color: #00f0ff;
-            box-shadow: 0 0 24px rgba(0, 240, 255, 0.75), 0 0 12px rgba(0, 168, 107, 0.65);
+            background-color: rgba(0, 168, 107, 0.45) !important;
+            border-color: #00f0ff !important;
+            box-shadow: 0 0 28px rgba(0, 240, 255, 0.95), inset 0 0 14px rgba(0, 240, 255, 0.35) !important;
           }
           50% {
-            background: rgba(0, 240, 255, 0.26);
-            border-color: #34d399;
-            box-shadow: 0 0 34px rgba(52, 211, 153, 0.9), 0 0 18px rgba(0, 240, 255, 0.85);
+            background-color: rgba(0, 240, 255, 0.45) !important;
+            border-color: #34d399 !important;
+            box-shadow: 0 0 38px rgba(52, 211, 153, 1), inset 0 0 18px rgba(52, 211, 153, 0.45) !important;
           }
         }
         .manual-status-banner--entry-flash {
-          animation: cleanEntryBannerFlash 0.65s ease-in-out infinite;
+          animation: cleanEntryBannerFlash 0.55s ease-in-out infinite !important;
         }
       `}</style>
 
