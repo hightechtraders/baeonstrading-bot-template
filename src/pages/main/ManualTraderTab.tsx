@@ -597,18 +597,20 @@ export default function ManualTraderTab() {
       <style>{`
         @keyframes cleanEntryBannerFlash {
           0%, 100% {
-            background-color: rgba(0, 168, 107, 0.45) !important;
-            border-color: #00f0ff !important;
-            box-shadow: 0 0 28px rgba(0, 240, 255, 0.95), inset 0 0 14px rgba(0, 240, 255, 0.35) !important;
+            background-color: rgba(0, 168, 107, 0.34);
+            border-color: #10b981;
+            box-shadow: 0 0 22px rgba(16, 185, 129, 0.65);
           }
           50% {
-            background-color: rgba(0, 240, 255, 0.45) !important;
-            border-color: #34d399 !important;
-            box-shadow: 0 0 38px rgba(52, 211, 153, 1), inset 0 0 18px rgba(52, 211, 153, 0.45) !important;
+            background-color: rgba(0, 240, 255, 0.28);
+            border-color: #00f0ff;
+            box-shadow: 0 0 32px rgba(0, 240, 255, 0.9), 0 0 14px rgba(52, 211, 153, 0.8);
           }
         }
         .manual-status-banner--entry-flash {
-          animation: cleanEntryBannerFlash 0.55s ease-in-out infinite !important;
+          background-color: rgba(0, 168, 107, 0.34) !important;
+          border-color: #00f0ff !important;
+          animation: cleanEntryBannerFlash 0.6s ease-in-out infinite !important;
         }
       `}</style>
 
@@ -761,9 +763,9 @@ export default function ManualTraderTab() {
                   ? { background: '#fb7185', boxShadow: '0 0 10px #fb7185' }
                   : isEntryConfirmed
                   ? {
-                      background: '#00f0ff',
-                      boxShadow: '0 0 18px #00f0ff, 0 0 10px #34d399',
-                      transform: 'scale(1.25)',
+                      background: '#34d399',
+                      boxShadow: '0 0 14px #34d399, 0 0 8px #00f0ff',
+                      transform: 'scale(1.2)',
                     }
                   : tradeFeedback
                   ? { background: '#34d399', boxShadow: '0 0 14px #34d399' }
@@ -793,14 +795,6 @@ export default function ManualTraderTab() {
             <button
               type="button"
               className="manual-fire-btn"
-              style={{
-                background: 'linear-gradient(135deg, #00f0ff 0%, #00a86b 100%)',
-                color: '#030712',
-                fontWeight: 900,
-                border: '1px solid #ffffff',
-                boxShadow: '0 0 24px rgba(0, 240, 255, 0.85)',
-                transform: 'scale(1.04)',
-              }}
               onClick={() =>
                 executeManualOrder(signal.recommendedSide === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
               }
