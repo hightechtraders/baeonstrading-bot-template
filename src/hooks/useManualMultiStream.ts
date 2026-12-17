@@ -288,6 +288,13 @@ const evaluatePresetCore = (
   const underCandidate = evaluateSide('UNDER');
 
   if (overCandidate && underCandidate) {
+    // Respect explicitly armed blueprint barrier when competitive so active setups aren't hijacked
+    if (preferredDigit === rule.underDigit && underCandidate.confidence >= overCandidate.confidence - 6) {
+      return finish(underCandidate);
+    }
+    if (preferredDigit === rule.overDigit && overCandidate.confidence >= underCandidate.confidence - 6) {
+      return finish(overCandidate);
+    }
     if (overCandidate.confidence > underCandidate.confidence) {
       return finish(overCandidate);
     }
@@ -420,6 +427,7 @@ export function useManualMultiStream(
         activeSocket = socket;
         activeSocket.addEventListener('message', handleManualSocketMessage);
         subscribedSymbols.clear();
+        Object.keys(lastTickTime).forEach(k => delete lastTickTime[k]);
       }
     };
 
@@ -680,8 +688,9 @@ export function useManualMultiStream(
 
       const latestDigit = fullBuffer[fullBuffer.length - 1];
       const isAdverseTick =
-        (signalLatchRef.current.side === 'OVER' && latestDigit <= signalLatchRef.current.digit) ||
-        (signalLatchRef.current.side === 'UNDER' && latestDigit >= signalLatchRef.current.digit);
+        latestDigit !== undefined &&
+        ((signalLatchRef.current.side === 'OVER' && latestDigit <= signalLatchRef.current.digit) ||
+          (signalLatchRef.current.side === 'UNDER' && latestDigit >= signalLatchRef.current.digit));
 
       if (signalLatchRef.current.ticksLeft <= 0 || isAdverseTick) {
         signalLatchRef.current = null;
