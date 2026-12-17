@@ -120,6 +120,44 @@ function ProfessionalDigitGauge({ digit, percentage, isSelected, trendMode }) {
   );
 }
 
+function isQuietEntryWindow(history: number[], side: 'OVER' | 'UNDER' | null | undefined): boolean {
+  if (!side || history.length < 6) return false;
+
+  const recent = history.slice(-7);
+
+  // 1. Confirm a recent erratic cursor jump happened earlier in the window
+  let hadErraticJump = false;
+  for (let i = 1; i < recent.length - 1; i++) {
+    if (Math.abs(recent[i] - recent[i - 1]) >= 5) {
+      hadErraticJump = true;
+      break;
+    }
+  }
+  if (!hadErraticJump) return false;
+
+  // 2. Count consecutive quiet transitions at the tail (step <= 2, or repeated digit)
+  let quietRun = 0;
+  for (let i = recent.length - 1; i >= 1; i--) {
+    if (Math.abs(recent[i] - recent[i - 1]) <= 2) quietRun++;
+    else break;
+  }
+
+  // Sweet spot: 2 to 4 quiet transitions (caught right at settle, expires before getting stale)
+  if (quietRun < 2 || quietRun > 4) return false;
+
+  // 3. Confirm settled digits sit cleanly on the intended side
+  const settledTail = recent.slice(-2);
+  if (side === 'UNDER') {
+    return settledTail.every(d => d <= 3) && settledTail.some(d => d <= 2);
+  }
+
+  if (side === 'OVER') {
+    return settledTail.every(d => d >= 6) && settledTail.some(d => d >= 7);
+  }
+
+  return false;
+}
+
 export default function ManualTraderTab() {
   const markets = [
     { name: 'Volatility 10 Index', code: 'R_10' },
@@ -172,6 +210,7 @@ export default function ManualTraderTab() {
   const [tradeFeedback, setTradeFeedback] = useState<string | null>(null);
   const [tradeToasts, setTradeToasts] = useState<TradeToast[]>([]);
   const [cooldownTicksRemaining, setCooldownTicksRemaining] = useState<number>(0);
+  const [cursorHistory, setCursorHistory] = useState<number[]>([]);
 
   const blueprintDropdownRef = useRef<HTMLDivElement | null>(null);
   const marketDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -232,6 +271,7 @@ export default function ManualTraderTab() {
   useEffect(() => {
     localStorage.setItem('trader_selected_symbol', selectedSymbol);
     localStorage.setItem('trader_symbol_code', symbolCode);
+    setCursorHistory([]);
   }, [selectedSymbol, symbolCode]);
 
   useEffect(() => {
@@ -345,6 +385,12 @@ export default function ManualTraderTab() {
     strategyPreset,
     cooldownTicksRemaining
   );
+
+  useEffect(() => {
+    if (typeof cursorDigit === 'number' && !Number.isNaN(cursorDigit)) {
+      setCursorHistory(prev => [...prev.slice(-11), cursorDigit]);
+    }
+  }, [cursorDigit]);
 
   const signalDigit: number | null | undefined =
     signal.recommendedDigit !== null && signal.recommendedDigit !== undefined
@@ -511,13 +557,16 @@ export default function ManualTraderTab() {
       ? targetDigit
       : null;
 
+  const isEntryWindowOptimal = isQuietEntryWindow(cursorHistory, signal.recommendedSide);
+
   const canFireArmedSignal =
     Boolean(signal.isReady) &&
     Boolean(signal.recommendedSide) &&
     isDigitArmed &&
     isStakeValid &&
     !isExecuting &&
-    cooldownTicksRemaining === 0;
+    cooldownTicksRemaining === 0 &&
+    isEntryWindowOptimal;
 
   const readyOtherMarket = Object.entries(marketStatuses || {}).find(
     ([code, st]) => code !== symbolCode && st.status === 'READY'
