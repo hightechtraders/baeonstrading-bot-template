@@ -13,12 +13,6 @@ interface TradeToast {
   subtitle: string;
 }
 
-interface LatchedSignal {
-  side: 'OVER' | 'UNDER';
-  digit: number;
-  confidence: number;
-}
-
 const BLUEPRINT_OPTIONS: {
   id: StrategyPreset;
   label: string;
@@ -207,13 +201,10 @@ export default function ManualTraderTab() {
   const [tradeToasts, setTradeToasts] = useState<TradeToast[]>([]);
   const [cooldownTicksRemaining, setCooldownTicksRemaining] = useState<number>(0);
   const [cursorHistory, setCursorHistory] = useState<number[]>([]);
-  const [latchedSignal, setLatchedSignal] = useState<LatchedSignal | null>(null);
 
   const blueprintDropdownRef = useRef<HTMLDivElement | null>(null);
   const marketDropdownRef = useRef<HTMLDivElement | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hasFiredCurrentWindowRef = useRef<boolean>(false);
   const inFlightLockRef = useRef<boolean>(false);
   const trackedContractsRef = useRef<
     Record<number, { side: string; marketName: string; stake: number; currency: string }>
@@ -271,9 +262,6 @@ export default function ManualTraderTab() {
     localStorage.setItem('trader_selected_symbol', selectedSymbol);
     localStorage.setItem('trader_symbol_code', symbolCode);
     setCursorHistory([]);
-    setLatchedSignal(null);
-    hasFiredCurrentWindowRef.current = false;
-    if (latchTimerRef.current) clearTimeout(latchTimerRef.current);
   }, [selectedSymbol, symbolCode]);
 
   useEffect(() => {
@@ -287,7 +275,6 @@ export default function ManualTraderTab() {
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
-      if (latchTimerRef.current) clearTimeout(latchTimerRef.current);
     };
   }, []);
 
@@ -407,7 +394,14 @@ export default function ManualTraderTab() {
 
   const isEntryWindowOptimal = isQuietEntryWindow(cursorHistory, signal.recommendedSide);
 
-  const isRawEntryConfirmed =
+  const digitNeedsArming =
+    signalDigit !== null && signalDigit !== undefined && armedDigit !== signalDigit
+      ? signalDigit
+      : armedDigit !== targetDigit
+      ? targetDigit
+      : null;
+
+  const canFireArmedSignal =
     Boolean(signal.isReady) &&
     Boolean(signal.recommendedSide) &&
     isDigitArmed &&
@@ -416,28 +410,9 @@ export default function ManualTraderTab() {
     cooldownTicksRemaining === 0 &&
     isEntryWindowOptimal;
 
-  // One-shot rising-edge latch: fires ONCE when all conditions meet, holds brightly for 3 seconds
-  useEffect(() => {
-    if (!isRawEntryConfirmed) {
-      hasFiredCurrentWindowRef.current = false;
-      return;
-    }
-
-    if (!hasFiredCurrentWindowRef.current && armedDigit !== null && signal.recommendedSide) {
-      hasFiredCurrentWindowRef.current = true;
-
-      setLatchedSignal({
-        side: signal.recommendedSide,
-        digit: armedDigit,
-        confidence: signal.confidence,
-      });
-
-      if (latchTimerRef.current) clearTimeout(latchTimerRef.current);
-      latchTimerRef.current = setTimeout(() => {
-        setLatchedSignal(null);
-      }, 3000);
-    }
-  }, [isRawEntryConfirmed, armedDigit, signal.recommendedSide, signal.confidence]);
+  const isEntryConfirmed = canFireArmedSignal && signal.recommendedSide !== null;
+  const isBrightOver = isEntryConfirmed && signal.recommendedSide === 'OVER';
+  const isBrightUnder = isEntryConfirmed && signal.recommendedSide === 'UNDER';
 
   const executeManualOrder = useCallback(
     async (direction: 'DIGITOVER' | 'DIGITUNDER') => {
@@ -511,9 +486,7 @@ export default function ManualTraderTab() {
         } else if (buyRes?.buy) {
           const contractId = Number(buyRes.buy.contract_id);
 
-          // Clear latched signal and lock signals for the active trade duration + 3 buffer ticks
-          setLatchedSignal(null);
-          if (latchTimerRef.current) clearTimeout(latchTimerRef.current);
+          // Lock signals for the active trade duration + 3 buffer ticks
           setCooldownTicksRemaining(Number(contractDuration) + 3);
 
           pushTradeToast(
@@ -589,22 +562,6 @@ export default function ManualTraderTab() {
   const isUnderDisabled = !canBuyUnder || isExecuting || !isStakeValid;
   const currency = api_base?.account_info?.currency || 'USD';
 
-  const digitNeedsArming =
-    signalDigit !== null && signalDigit !== undefined && armedDigit !== signalDigit
-      ? signalDigit
-      : armedDigit !== targetDigit
-      ? targetDigit
-      : null;
-
-  const canFireArmedSignal =
-    latchedSignal !== null &&
-    isStakeValid &&
-    !isExecuting &&
-    cooldownTicksRemaining === 0;
-
-  const isBrightOver = canFireArmedSignal && latchedSignal?.side === 'OVER';
-  const isBrightUnder = canFireArmedSignal && latchedSignal?.side === 'UNDER';
-
   const readyOtherMarket = Object.entries(marketStatuses || {}).find(
     ([code, st]) => code !== symbolCode && st.status === 'READY'
   );
@@ -614,6 +571,34 @@ export default function ManualTraderTab() {
   ).length;
 
   const displayDigit = armedDigit ?? targetDigit;
+
+  const bannerStyle: React.CSSProperties | undefined = tradeFeedback
+    ? {
+        background:
+          tradeFeedback.includes('Error') || tradeFeedback.includes('Rejected')
+            ? 'rgba(244, 63, 94, 0.18)'
+            : 'rgba(16, 185, 129, 0.22)',
+        borderColor:
+          tradeFeedback.includes('Error') || tradeFeedback.includes('Rejected')
+            ? '#f43f5e'
+            : '#10b981',
+      }
+    : isEntryConfirmed
+    ? {
+        background:
+          signal.recommendedSide === 'UNDER'
+            ? 'linear-gradient(90deg, rgba(244, 63, 94, 0.34) 0%, rgba(16, 185, 129, 0.28) 100%)'
+            : 'linear-gradient(90deg, rgba(16, 185, 129, 0.36) 0%, rgba(0, 240, 255, 0.24) 100%)',
+        border: '2px solid #00f0ff',
+        boxShadow: '0 0 28px rgba(0, 240, 255, 0.55), 0 0 14px rgba(16, 185, 129, 0.65)',
+      }
+    : digitNeedsArming !== null
+    ? {
+        background: 'rgba(245, 158, 11, 0.14)',
+        border: '1.5px solid #f59e0b',
+        boxShadow: '0 0 12px rgba(245, 158, 11, 0.2)',
+      }
+    : undefined;
 
   return (
     <div className="manual-trader-tab-container">
@@ -757,89 +742,81 @@ export default function ManualTraderTab() {
           )}
         </div>
 
-        <div
-          className="manual-status-banner"
-          style={
-            tradeFeedback
-              ? {
-                  background:
-                    tradeFeedback.includes('Error') ||
-                    tradeFeedback.includes('Rejected') ||
-                    tradeFeedback.includes(':-')
-                      ? 'rgba(244, 63, 94, 0.16)'
-                      : 'rgba(16, 185, 129, 0.2)',
-                  borderColor:
-                    tradeFeedback.includes('Error') ||
-                    tradeFeedback.includes('Rejected') ||
-                    tradeFeedback.includes(':-')
-                      ? '#f43f5e'
-                      : '#10b981',
-                }
-              : canFireArmedSignal
-              ? {
-                  background: 'rgba(16, 185, 129, 0.28)',
-                  borderColor: '#34d399',
-                  boxShadow: '0 0 24px rgba(16, 185, 129, 0.55)',
-                }
-              : digitNeedsArming !== null
-              ? {
-                  background: 'rgba(245, 158, 11, 0.15)',
-                  borderColor: '#f59e0b',
-                }
-              : undefined
-          }
-        >
+        <div className="manual-status-banner" style={bannerStyle}>
           <div className="manual-status-content">
             <span
               className="manual-status-pulse"
               style={
-                tradeFeedback?.includes('Error') ||
-                tradeFeedback?.includes('Rejected') ||
-                tradeFeedback?.includes(':-')
+                tradeFeedback?.includes('Error') || tradeFeedback?.includes('Rejected')
                   ? { background: '#fb7185', boxShadow: '0 0 10px #fb7185' }
-                  : canFireArmedSignal || tradeFeedback
-                  ? { background: '#34d399', boxShadow: '0 0 16px #34d399' }
+                  : isEntryConfirmed
+                  ? {
+                      background: '#00f0ff',
+                      boxShadow: '0 0 18px #00f0ff, 0 0 8px #34d399',
+                      transform: 'scale(1.25)',
+                    }
+                  : tradeFeedback
+                  ? { background: '#34d399', boxShadow: '0 0 14px #34d399' }
                   : digitNeedsArming !== null
                   ? { background: '#fbbf24', boxShadow: '0 0 10px #fbbf24' }
                   : undefined
               }
             />
-            <span className="manual-status-text">
-              AI Engine:{' '}
-              {tradeFeedback ||
-                (digitNeedsArming !== null
-                  ? `Arm Digit ${digitNeedsArming} before firing (Armed: ${armedDigit ?? 'None'})`
-                  : signal.headline)}
+            <span
+              className="manual-status-text"
+              style={
+                isEntryConfirmed
+                  ? { color: '#ffffff', fontWeight: 800, letterSpacing: '0.2px' }
+                  : digitNeedsArming !== null
+                  ? { color: '#fde68a', fontWeight: 700 }
+                  : undefined
+              }
+            >
+              {isEntryConfirmed && !tradeFeedback
+                ? `ENTRY CONFIRMED — ${signal.headline}`
+                : `AI Engine: ${
+                    tradeFeedback ||
+                    (digitNeedsArming !== null
+                      ? `Arm Digit ${digitNeedsArming} before firing (Armed: ${armedDigit ?? 'None'})`
+                      : signal.headline)
+                  }`}
             </span>
           </div>
 
-          {canFireArmedSignal && latchedSignal ? (
+          {isEntryConfirmed && signal.recommendedSide && armedDigit !== null ? (
             <button
               type="button"
               className="manual-fire-btn"
               style={{
                 background:
-                  latchedSignal.side === 'OVER'
-                    ? 'linear-gradient(135deg, #10b981 0%, #00f0ff 100%)'
-                    : 'linear-gradient(135deg, #f43f5e 0%, #fb7185 100%)',
-                color: latchedSignal.side === 'OVER' ? '#030712' : '#ffffff',
+                  signal.recommendedSide === 'OVER'
+                    ? 'linear-gradient(135deg, #00f0ff 0%, #34d399 100%)'
+                    : 'linear-gradient(135deg, #fb7185 0%, #f43f5e 100%)',
+                color: signal.recommendedSide === 'OVER' ? '#030712' : '#ffffff',
                 fontWeight: 900,
+                border: '1px solid rgba(255, 255, 255, 0.55)',
                 boxShadow:
-                  latchedSignal.side === 'OVER'
-                    ? '0 0 22px rgba(0, 240, 255, 0.75)'
-                    : '0 0 22px rgba(244, 63, 94, 0.75)',
-                transform: 'scale(1.03)',
+                  signal.recommendedSide === 'OVER'
+                    ? '0 0 24px rgba(0, 240, 255, 0.85)'
+                    : '0 0 24px rgba(244, 63, 94, 0.85)',
+                transform: 'scale(1.04)',
               }}
               onClick={() =>
-                executeManualOrder(latchedSignal.side === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
+                executeManualOrder(signal.recommendedSide === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
               }
             >
-              ⚡ FIRE {latchedSignal.side} {latchedSignal.digit} ({latchedSignal.confidence}%)
+              ⚡ FIRE {signal.recommendedSide} {armedDigit} ({signal.confidence}%)
             </button>
           ) : digitNeedsArming !== null && !isExecuting ? (
             <button
               type="button"
               className="manual-arm-btn"
+              style={{
+                background: 'rgba(245, 158, 11, 0.2)',
+                color: '#fcd34d',
+                border: '1px solid rgba(245, 158, 11, 0.55)',
+                fontWeight: 700,
+              }}
               onClick={() => handleArmDigit(digitNeedsArming)}
             >
               🎯 ARM DIGIT {digitNeedsArming}
@@ -1015,10 +992,10 @@ export default function ManualTraderTab() {
                   }
                 : isBrightOver
                 ? {
-                    outline: '3px solid #34d399',
-                    boxShadow: '0 0 28px rgba(16, 185, 129, 0.9), inset 0 0 12px rgba(255, 255, 255, 0.25)',
-                    filter: 'brightness(1.18)',
-                    transform: 'translateY(-1px)',
+                    outline: '3px solid #00f0ff',
+                    boxShadow: '0 0 30px rgba(0, 240, 255, 0.9), inset 0 0 14px rgba(255, 255, 255, 0.28)',
+                    filter: 'brightness(1.2)',
+                    transform: 'translateY(-2px)',
                   }
                 : undefined
             }
@@ -1044,9 +1021,9 @@ export default function ManualTraderTab() {
                 : isBrightUnder
                 ? {
                     outline: '3px solid #fb7185',
-                    boxShadow: '0 0 28px rgba(244, 63, 94, 0.9), inset 0 0 12px rgba(255, 255, 255, 0.25)',
-                    filter: 'brightness(1.18)',
-                    transform: 'translateY(-1px)',
+                    boxShadow: '0 0 30px rgba(244, 63, 94, 0.9), inset 0 0 14px rgba(255, 255, 255, 0.28)',
+                    filter: 'brightness(1.2)',
+                    transform: 'translateY(-2px)',
                   }
                 : undefined
             }
