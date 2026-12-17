@@ -120,34 +120,6 @@ function ProfessionalDigitGauge({ digit, percentage, isSelected, trendMode }) {
   );
 }
 
-function isQuietEntryWindow(history: number[], side: 'OVER' | 'UNDER' | null | undefined): boolean {
-  if (!side || history.length < 4) return false;
-
-  const recent = history.slice(-6);
-
-  // Count consecutive quiet transitions at the tail (step <= 2, or repeated digit)
-  let quietRun = 0;
-  for (let i = recent.length - 1; i >= 1; i--) {
-    if (Math.abs(recent[i] - recent[i - 1]) <= 2) quietRun++;
-    else break;
-  }
-
-  // Require at least 2 consecutive quiet transitions so we never fire mid-spike
-  if (quietRun < 2) return false;
-
-  // Confirm settled tail digits sit cleanly on the intended side
-  const settledTail = recent.slice(-2);
-  if (side === 'UNDER') {
-    return settledTail.every(d => d <= 3) && settledTail.some(d => d <= 2);
-  }
-
-  if (side === 'OVER') {
-    return settledTail.every(d => d >= 6) && settledTail.some(d => d >= 7);
-  }
-
-  return false;
-}
-
 export default function ManualTraderTab() {
   const markets = [
     { name: 'Volatility 10 Index', code: 'R_10' },
@@ -200,7 +172,6 @@ export default function ManualTraderTab() {
   const [tradeFeedback, setTradeFeedback] = useState<string | null>(null);
   const [tradeToasts, setTradeToasts] = useState<TradeToast[]>([]);
   const [cooldownTicksRemaining, setCooldownTicksRemaining] = useState<number>(0);
-  const [cursorHistory, setCursorHistory] = useState<number[]>([]);
 
   const blueprintDropdownRef = useRef<HTMLDivElement | null>(null);
   const marketDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -261,7 +232,6 @@ export default function ManualTraderTab() {
   useEffect(() => {
     localStorage.setItem('trader_selected_symbol', selectedSymbol);
     localStorage.setItem('trader_symbol_code', symbolCode);
-    setCursorHistory([]);
   }, [selectedSymbol, symbolCode]);
 
   useEffect(() => {
@@ -376,12 +346,6 @@ export default function ManualTraderTab() {
     cooldownTicksRemaining
   );
 
-  useEffect(() => {
-    if (typeof cursorDigit === 'number' && !Number.isNaN(cursorDigit)) {
-      setCursorHistory(prev => [...prev.slice(-11), cursorDigit]);
-    }
-  }, [cursorDigit]);
-
   const signalDigit: number | null | undefined =
     signal.recommendedDigit !== null && signal.recommendedDigit !== undefined
       ? signal.recommendedDigit
@@ -392,8 +356,6 @@ export default function ManualTraderTab() {
     armedDigit === targetDigit &&
     (signalDigit === null || signalDigit === undefined || armedDigit === signalDigit);
 
-  const isEntryWindowOptimal = isQuietEntryWindow(cursorHistory, signal.recommendedSide);
-
   const digitNeedsArming =
     signalDigit !== null && signalDigit !== undefined && armedDigit !== signalDigit
       ? signalDigit
@@ -401,18 +363,21 @@ export default function ManualTraderTab() {
       ? targetDigit
       : null;
 
+  // Glow whenever CLEAR ENTRY / signal.isReady is displayed and no trade feedback overrides it
+  const isClearEntryGlowing =
+    !tradeFeedback &&
+    (Boolean(signal.isReady) || (typeof signal.headline === 'string' && signal.headline.includes('CLEAR ENTRY')));
+
   const canFireArmedSignal =
     Boolean(signal.isReady) &&
     Boolean(signal.recommendedSide) &&
     isDigitArmed &&
     isStakeValid &&
     !isExecuting &&
-    cooldownTicksRemaining === 0 &&
-    isEntryWindowOptimal;
+    cooldownTicksRemaining === 0;
 
-  const isEntryConfirmed = canFireArmedSignal && signal.recommendedSide !== null;
-  const isBrightOver = isEntryConfirmed && signal.recommendedSide === 'OVER';
-  const isBrightUnder = isEntryConfirmed && signal.recommendedSide === 'UNDER';
+  const isBrightOver = canFireArmedSignal && signal.recommendedSide === 'OVER';
+  const isBrightUnder = canFireArmedSignal && signal.recommendedSide === 'UNDER';
 
   const executeManualOrder = useCallback(
     async (direction: 'DIGITOVER' | 'DIGITUNDER') => {
@@ -557,7 +522,6 @@ export default function ManualTraderTab() {
   const activeBlueprint =
     BLUEPRINT_OPTIONS.find(b => b.id === strategyPreset) || BLUEPRINT_OPTIONS[0];
 
-  // Do not gray out buttons when arming a digit; only disable on stream/execution/stake gates
   const isOverDisabled = !canBuyOver || isExecuting || !isStakeValid;
   const isUnderDisabled = !canBuyUnder || isExecuting || !isStakeValid;
   const currency = api_base?.account_info?.currency || 'USD';
@@ -574,7 +538,7 @@ export default function ManualTraderTab() {
 
   const bannerClassName = [
     'manual-status-banner',
-    isEntryConfirmed && !tradeFeedback ? 'manual-status-banner--entry-flash' : '',
+    isClearEntryGlowing ? 'manual-status-banner--clear-entry' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -595,22 +559,21 @@ export default function ManualTraderTab() {
   return (
     <div className="manual-trader-tab-container">
       <style>{`
-        @keyframes cleanEntryBannerFlash {
+        @keyframes clearEntryBannerGlow {
           0%, 100% {
-            background-color: rgba(0, 168, 107, 0.34);
-            border-color: #10b981;
-            box-shadow: 0 0 22px rgba(16, 185, 129, 0.65);
+            background: rgba(0, 168, 107, 0.42);
+            border-color: #34d399;
+            box-shadow: 0 0 26px rgba(16, 185, 129, 0.85), 0 0 12px rgba(0, 240, 255, 0.45);
           }
           50% {
-            background-color: rgba(0, 240, 255, 0.28);
+            background: rgba(0, 240, 255, 0.34);
             border-color: #00f0ff;
-            box-shadow: 0 0 32px rgba(0, 240, 255, 0.9), 0 0 14px rgba(52, 211, 153, 0.8);
+            box-shadow: 0 0 38px rgba(0, 240, 255, 1), 0 0 18px rgba(52, 211, 153, 0.9);
           }
         }
-        .manual-status-banner--entry-flash {
-          background-color: rgba(0, 168, 107, 0.34) !important;
-          border-color: #00f0ff !important;
-          animation: cleanEntryBannerFlash 0.6s ease-in-out infinite !important;
+        .manual-trader-wrapper .manual-status-banner.manual-status-banner--clear-entry {
+          border-color: #34d399 !important;
+          animation: clearEntryBannerGlow 0.65s ease-in-out infinite !important;
         }
       `}</style>
 
@@ -761,7 +724,7 @@ export default function ManualTraderTab() {
               style={
                 tradeFeedback?.includes('Error') || tradeFeedback?.includes('Rejected')
                   ? { background: '#fb7185', boxShadow: '0 0 10px #fb7185' }
-                  : isEntryConfirmed
+                  : isClearEntryGlowing
                   ? {
                       background: '#34d399',
                       boxShadow: '0 0 14px #34d399, 0 0 8px #00f0ff',
@@ -775,23 +738,16 @@ export default function ManualTraderTab() {
             <span
               className="manual-status-text"
               style={
-                isEntryConfirmed && !tradeFeedback
+                isClearEntryGlowing
                   ? { color: '#ffffff', fontWeight: 900, letterSpacing: '0.25px' }
                   : undefined
               }
             >
-              {isEntryConfirmed && !tradeFeedback
-                ? `CLEAR ENTRY — ${signal.headline}`
-                : `AI Engine: ${
-                    tradeFeedback ||
-                    (digitNeedsArming !== null
-                      ? `Arm Digit ${digitNeedsArming} before firing (Armed: ${armedDigit ?? 'None'})`
-                      : signal.headline)
-                  }`}
+              AI Engine: {tradeFeedback || signal.headline}
             </span>
           </div>
 
-          {isEntryConfirmed && signal.recommendedSide && armedDigit !== null ? (
+          {canFireArmedSignal && signal.recommendedSide && armedDigit !== null ? (
             <button
               type="button"
               className="manual-fire-btn"
