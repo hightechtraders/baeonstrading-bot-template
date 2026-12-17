@@ -141,8 +141,8 @@ const getQuietMarketInfo = (
   const jitterMs = Math.max(...intervals) - Math.min(...intervals);
 
   const quiet = is1Hz
-    ? avgMs >= 650 && avgMs <= 1500 && jitterMs <= 900
-    : avgMs >= 1500 && avgMs <= 2750 && jitterMs <= 1200;
+    ? avgMs >= 600 && avgMs <= 1650 && jitterMs <= 1200
+    : avgMs >= 1400 && avgMs <= 3000 && jitterMs <= 1600;
 
   return { quiet, avgMs, jitterMs };
 };
@@ -262,14 +262,14 @@ const evaluatePresetCore = (
       quiet
     );
 
-    const isReady = quiet && noticeableTrend && confidence >= rule.minReadyScore;
+    const isReady = noticeableTrend && confidence >= rule.minReadyScore;
 
     const paceTag = quiet
       ? `Quiet (${avgMs}ms, ±${jitterMs}ms)`
       : `Choppy (${avgMs}ms, ±${jitterMs}ms)`;
 
     const headline = isReady
-      ? `CLEAR ENTRY: ${side} ${digit} (${confidence}%) | Quiet & Trending (${hits8}/8)`
+      ? `CLEAR ENTRY: ${side} ${digit} (${confidence}%) | Trending (${hits8}/8)`
       : `Armed ${side} ${digit} (${confidence}%): 100t=${losing100Pct}% (15t=${losing15Pct}%) | Flow ${hits8}/8`;
 
     const subtext = `Last 3: ${d3 ?? '-'} -> ${prev ?? '-'} -> ${curr ?? '-'} | ${paceTag}`;
@@ -628,7 +628,7 @@ export function useManualMultiStream(
     return { digit, percent, trend };
   });
 
-  // 4. Evaluate active strategy signal with 3-to-4 Tick Adverse-Protected Latch
+  // 4. Evaluate active strategy signal with 3-to-4 Tick Latch Window
   const evaluateSignal = (): StrategySignal => {
     if (cooldownTicksRemaining > 0) {
       signalLatchRef.current = null;
@@ -686,13 +686,7 @@ export function useManualMultiStream(
         signalLatchRef.current.lastTickSeq = currentTickSeq;
       }
 
-      const latestDigit = fullBuffer[fullBuffer.length - 1];
-      const isAdverseTick =
-        latestDigit !== undefined &&
-        ((signalLatchRef.current.side === 'OVER' && latestDigit <= signalLatchRef.current.digit) ||
-          (signalLatchRef.current.side === 'UNDER' && latestDigit >= signalLatchRef.current.digit));
-
-      if (signalLatchRef.current.ticksLeft <= 0 || isAdverseTick) {
+      if (signalLatchRef.current.ticksLeft <= 0) {
         signalLatchRef.current = null;
       }
     }
