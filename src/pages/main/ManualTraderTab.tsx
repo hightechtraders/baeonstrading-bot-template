@@ -360,8 +360,12 @@ export default function ManualTraderTab() {
     async (direction: 'DIGITOVER' | 'DIGITUNDER') => {
       // Synchronous ref guard prevents rapid double-clicks within the same render frame
       if (inFlightLockRef.current || isExecuting || !isStakeValid || cooldownTicksRemaining > 0) return;
-      if (!isDigitArmed || armedDigit === null) {
+      if (armedDigit === null) {
         showTransientFeedback(`Please arm Digit ${signalDigit ?? targetDigit} before firing.`);
+        return;
+      }
+      if (signalDigit !== null && signalDigit !== undefined && armedDigit !== signalDigit) {
+        showTransientFeedback(`Arm Digit ${signalDigit} before firing (currently armed: ${armedDigit}).`);
         return;
       }
       if (direction === 'DIGITOVER' && !canBuyOver) return;
@@ -472,7 +476,6 @@ export default function ManualTraderTab() {
       canBuyUnder,
       contractDuration,
       cooldownTicksRemaining,
-      isDigitArmed,
       isExecuting,
       isStakeValid,
       manualStake,
@@ -496,8 +499,9 @@ export default function ManualTraderTab() {
   const activeBlueprint =
     BLUEPRINT_OPTIONS.find(b => b.id === strategyPreset) || BLUEPRINT_OPTIONS[0];
 
-  const isOverDisabled = !canBuyOver || isExecuting || !isDigitArmed;
-  const isUnderDisabled = !canBuyUnder || isExecuting || !isDigitArmed;
+  // Do not gray out buttons when arming a digit; only disable on stream/execution/stake gates
+  const isOverDisabled = !canBuyOver || isExecuting || !isStakeValid;
+  const isUnderDisabled = !canBuyUnder || isExecuting || !isStakeValid;
   const currency = api_base?.account_info?.currency || 'USD';
 
   const digitNeedsArming =
