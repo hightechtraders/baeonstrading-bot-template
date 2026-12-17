@@ -719,8 +719,8 @@ const AppWrapper = observer(() => {
 
     React.useEffect(() => {
         if (has_cleared_initial_workspace.current || is_loading) return;
+        has_cleared_initial_workspace.current = true;
 
-        // Clear stale run statistics and transactions from previous session only
         clear?.();
         try {
             (transactions as any)?.clear?.();
@@ -728,14 +728,13 @@ const AppWrapper = observer(() => {
             // Ignore if unavailable
         }
 
+        if (pending_free_bot_load) return;
+
         let cancelled = false;
-        let attempts = 0;
-        const maxAttempts = 12;
 
-        const resetWorkspaceOnly = async () => {
+        const resetWorkspaceOnce = async () => {
             try {
-                if (cancelled || pending_free_bot_load) return;
-
+                if (cancelled) return;
                 const Blockly = (window as any).Blockly;
                 const ws = Blockly?.derivWorkspace || Blockly?.mainWorkspace;
                 const blocks = ws?.getAllBlocks?.(false) || [];
@@ -767,20 +766,16 @@ const AppWrapper = observer(() => {
                             ws.render?.();
                         }
                     }
-                    setActiveFreeBotId(null);
-                }
-
-                attempts += 1;
-                if (attempts < maxAttempts && !cancelled) {
-                    setTimeout(resetWorkspaceOnly, 250);
+                    if (!cancelled) {
+                        setActiveFreeBotId(null);
+                    }
                 }
             } catch (err) {
                 console.warn('[Main] Workspace reset error caught:', err);
             }
         };
 
-        void resetWorkspaceOnly();
-        has_cleared_initial_workspace.current = true;
+        void resetWorkspaceOnce();
 
         return () => {
             cancelled = true;
@@ -1038,6 +1033,7 @@ const AppWrapper = observer(() => {
                     status: 'Active',
                 },
             ]);
+            setIsCopySuccess(true);
             setCopySubTab('portfolio');
         } catch (err: any) {
             setIsCopySuccess(false);
@@ -1121,12 +1117,17 @@ const AppWrapper = observer(() => {
         );
         if (el_dashboard) observer_dashboard.observe(el_dashboard);
         if (el_bot_builder) observer_bot_builder.observe(el_bot_builder);
+
+        return () => {
+            observer_dashboard.disconnect();
+            observer_bot_builder.disconnect();
+        };
     }, []);
 
     React.useEffect(() => {
         if (connectionStatus !== CONNECTION_STATUS.OPENED) {
-            const is_bot_running = document.getElementById('db-animation__stop-button') !== null;
-            if (is_bot_running) {
+            const is_bot_running_el = document.getElementById('db-animation__stop-button') !== null;
+            if (is_bot_running_el) {
                 clear();
                 stopBot();
                 api_base.setIsRunning(false);
@@ -1165,7 +1166,7 @@ const AppWrapper = observer(() => {
                 };
 
                 if (!blockly_store.is_loading) {
-                    setTimeout(() => {
+                    pollTimeoutId = setTimeout(() => {
                         handleTradeTypeModal();
                     }, 500);
                 } else {
@@ -1197,7 +1198,7 @@ const AppWrapper = observer(() => {
                 pollTimeoutId = null;
             }
         };
-    }, [active_tab, is_loading]);
+    }, [active_tab, is_loading, blockly_store]);
 
     const injectCustomFreeBotXml = React.useCallback(
         async (
@@ -1266,6 +1267,7 @@ const AppWrapper = observer(() => {
         let attempts = 0;
         const maxAttempts = 15;
         let timerId: ReturnType<typeof setTimeout> | null = null;
+        let verifyTimerId: ReturnType<typeof setTimeout> | null = null;
 
         const tryInject = async () => {
             try {
@@ -1278,7 +1280,7 @@ const AppWrapper = observer(() => {
                 if (cancelled) return;
 
                 if (loaded) {
-                    setTimeout(async () => {
+                    verifyTimerId = setTimeout(async () => {
                         try {
                             if (cancelled) return;
                             const Blockly = (window as any).Blockly;
@@ -1293,8 +1295,10 @@ const AppWrapper = observer(() => {
                                     pending_free_bot_load.strategyName
                                 );
                             }
-                            setActiveFreeBotId(pending_free_bot_load.id);
-                            setPendingFreeBotLoad(null);
+                            if (!cancelled) {
+                                setActiveFreeBotId(pending_free_bot_load.id);
+                                setPendingFreeBotLoad(null);
+                            }
                         } catch (err) {
                             console.warn('[Main] Free bot re-injection error caught:', err);
                         }
@@ -1318,6 +1322,7 @@ const AppWrapper = observer(() => {
         return () => {
             cancelled = true;
             if (timerId) clearTimeout(timerId);
+            if (verifyTimerId) clearTimeout(verifyTimerId);
         };
     }, [pending_free_bot_load, active_tab, is_loading, injectCustomFreeBotXml]);
 
