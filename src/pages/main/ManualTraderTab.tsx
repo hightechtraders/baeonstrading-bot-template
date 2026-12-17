@@ -349,7 +349,7 @@ export default function ManualTraderTab() {
   const signalDigit: number | null | undefined =
     signal.recommendedDigit !== null && signal.recommendedDigit !== undefined
       ? signal.recommendedDigit
-      : targetDigit;
+      : null;
 
   const isDigitArmed =
     armedDigit !== null &&
@@ -363,15 +363,21 @@ export default function ManualTraderTab() {
       ? targetDigit
       : null;
 
-  // Glow whenever CLEAR ENTRY / signal.isReady is displayed and no trade feedback overrides it
-  const isClearEntryGlowing =
-    !tradeFeedback &&
-    (Boolean(signal.isReady) || (typeof signal.headline === 'string' && signal.headline.includes('CLEAR ENTRY')));
-
-  const canFireArmedSignal =
+  // Only treat signal as ready to fire when armedDigit matches the signal's recommendedDigit
+  const isMatchedReadySignal =
     Boolean(signal.isReady) &&
     Boolean(signal.recommendedSide) &&
-    isDigitArmed &&
+    digitNeedsArming === null &&
+    isDigitArmed;
+
+  // Glow only on a matched ready signal (never while prompting to arm a different digit)
+  const isClearEntryGlowing =
+    !tradeFeedback &&
+    isMatchedReadySignal &&
+    (typeof signal.headline !== 'string' || !signal.headline.includes('Arm Digit'));
+
+  const canFireArmedSignal =
+    isMatchedReadySignal &&
     isStakeValid &&
     !isExecuting &&
     cooldownTicksRemaining === 0;
@@ -536,6 +542,11 @@ export default function ManualTraderTab() {
 
   const displayDigit = armedDigit ?? targetDigit;
 
+  const bannerHeadline =
+    digitNeedsArming !== null && !tradeFeedback
+      ? `Arm Digit ${digitNeedsArming} (currently armed: ${armedDigit ?? 'None'})`
+      : signal.headline;
+
   const bannerClassName = [
     'manual-status-banner',
     isClearEntryGlowing ? 'manual-status-banner--clear-entry' : '',
@@ -547,8 +558,8 @@ export default function ManualTraderTab() {
     ? {
         background:
           tradeFeedback.includes('Error') || tradeFeedback.includes('Rejected')
-            ? 'rgba(244, 63, 94, 0.18)'
-            : 'rgba(0, 168, 107, 0.22)',
+            ? 'rgba(244, 63, 94, 0.16)'
+            : 'rgba(0, 168, 107, 0.18)',
         borderColor:
           tradeFeedback.includes('Error') || tradeFeedback.includes('Rejected')
             ? '#f43f5e'
@@ -559,21 +570,21 @@ export default function ManualTraderTab() {
   return (
     <div className="manual-trader-tab-container">
       <style>{`
-        @keyframes clearEntryBannerGlow {
+        @keyframes clearEntryBannerGlowSoft {
           0%, 100% {
-            background: rgba(0, 168, 107, 0.42);
-            border-color: #34d399;
-            box-shadow: 0 0 26px rgba(16, 185, 129, 0.85), 0 0 12px rgba(0, 240, 255, 0.45);
+            background: rgba(0, 168, 107, 0.24);
+            border-color: rgba(52, 211, 153, 0.8);
+            box-shadow: 0 0 12px rgba(16, 185, 129, 0.35);
           }
           50% {
-            background: rgba(0, 240, 255, 0.34);
-            border-color: #00f0ff;
-            box-shadow: 0 0 38px rgba(0, 240, 255, 1), 0 0 18px rgba(52, 211, 153, 0.9);
+            background: rgba(0, 240, 255, 0.18);
+            border-color: rgba(0, 240, 255, 0.75);
+            box-shadow: 0 0 18px rgba(0, 240, 255, 0.45), 0 0 8px rgba(52, 211, 153, 0.35);
           }
         }
         .manual-trader-wrapper .manual-status-banner.manual-status-banner--clear-entry {
-          border-color: #34d399 !important;
-          animation: clearEntryBannerGlow 0.65s ease-in-out infinite !important;
+          border-color: rgba(52, 211, 153, 0.8) !important;
+          animation: clearEntryBannerGlowSoft 0.9s ease-in-out infinite !important;
         }
       `}</style>
 
@@ -723,15 +734,14 @@ export default function ManualTraderTab() {
               className="manual-status-pulse"
               style={
                 tradeFeedback?.includes('Error') || tradeFeedback?.includes('Rejected')
-                  ? { background: '#fb7185', boxShadow: '0 0 10px #fb7185' }
+                  ? { background: '#fb7185', boxShadow: '0 0 8px rgba(251, 113, 133, 0.6)' }
                   : isClearEntryGlowing
                   ? {
                       background: '#34d399',
-                      boxShadow: '0 0 14px #34d399, 0 0 8px #00f0ff',
-                      transform: 'scale(1.2)',
+                      boxShadow: '0 0 8px rgba(52, 211, 153, 0.65)',
                     }
                   : tradeFeedback
-                  ? { background: '#34d399', boxShadow: '0 0 14px #34d399' }
+                  ? { background: '#34d399', boxShadow: '0 0 8px rgba(52, 211, 153, 0.5)' }
                   : undefined
               }
             />
@@ -739,11 +749,11 @@ export default function ManualTraderTab() {
               className="manual-status-text"
               style={
                 isClearEntryGlowing
-                  ? { color: '#ffffff', fontWeight: 900, letterSpacing: '0.25px' }
+                  ? { color: '#ffffff', fontWeight: 800 }
                   : undefined
               }
             >
-              AI Engine: {tradeFeedback || signal.headline}
+              AI Engine: {tradeFeedback || bannerHeadline}
             </span>
           </div>
 
@@ -790,7 +800,7 @@ export default function ManualTraderTab() {
                 ? 'EXECUTING...'
                 : cooldownTicksRemaining > 0
                 ? `COOLDOWN (${cooldownTicksRemaining}T)`
-                : signal.isReady
+                : isMatchedReadySignal
                 ? `${signal.confidence}% READY`
                 : 'LIVE FEED'}
             </span>
@@ -936,10 +946,9 @@ export default function ManualTraderTab() {
                   }
                 : isBrightOver
                 ? {
-                    outline: '3px solid #00f0ff',
-                    boxShadow: '0 0 30px rgba(0, 240, 255, 0.9), inset 0 0 14px rgba(255, 255, 255, 0.28)',
-                    filter: 'brightness(1.2)',
-                    transform: 'translateY(-2px)',
+                    outline: '2px solid rgba(0, 240, 255, 0.85)',
+                    boxShadow: '0 0 16px rgba(0, 240, 255, 0.45)',
+                    filter: 'brightness(1.08)',
                   }
                 : undefined
             }
@@ -964,10 +973,9 @@ export default function ManualTraderTab() {
                   }
                 : isBrightUnder
                 ? {
-                    outline: '3px solid #fb7185',
-                    boxShadow: '0 0 30px rgba(244, 63, 94, 0.9), inset 0 0 14px rgba(255, 255, 255, 0.28)',
-                    filter: 'brightness(1.2)',
-                    transform: 'translateY(-2px)',
+                    outline: '2px solid rgba(251, 113, 133, 0.85)',
+                    boxShadow: '0 0 16px rgba(244, 63, 94, 0.45)',
+                    filter: 'brightness(1.08)',
                   }
                 : undefined
             }
