@@ -13,6 +13,12 @@ interface TradeToast {
   subtitle: string;
 }
 
+interface LatchedSignal {
+  side: 'OVER' | 'UNDER';
+  digit: number;
+  confidence: number;
+}
+
 const BLUEPRINT_OPTIONS: {
   id: StrategyPreset;
   label: string;
@@ -121,31 +127,21 @@ function ProfessionalDigitGauge({ digit, percentage, isSelected, trendMode }) {
 }
 
 function isQuietEntryWindow(history: number[], side: 'OVER' | 'UNDER' | null | undefined): boolean {
-  if (!side || history.length < 6) return false;
+  if (!side || history.length < 4) return false;
 
-  const recent = history.slice(-7);
+  const recent = history.slice(-6);
 
-  // 1. Confirm a recent erratic cursor jump happened earlier in the window
-  let hadErraticJump = false;
-  for (let i = 1; i < recent.length - 1; i++) {
-    if (Math.abs(recent[i] - recent[i - 1]) >= 5) {
-      hadErraticJump = true;
-      break;
-    }
-  }
-  if (!hadErraticJump) return false;
-
-  // 2. Count consecutive quiet transitions at the tail (step <= 2, or repeated digit)
+  // Count consecutive quiet transitions at the tail (step <= 2, or repeated digit)
   let quietRun = 0;
   for (let i = recent.length - 1; i >= 1; i--) {
     if (Math.abs(recent[i] - recent[i - 1]) <= 2) quietRun++;
     else break;
   }
 
-  // Sweet spot: 2 to 4 quiet transitions (caught right at settle, expires before getting stale)
-  if (quietRun < 2 || quietRun > 4) return false;
+  // Require at least 2 consecutive quiet transitions so we never fire mid-spike
+  if (quietRun < 2) return false;
 
-  // 3. Confirm settled digits sit cleanly on the intended side
+  // Confirm settled tail digits sit cleanly on the intended side
   const settledTail = recent.slice(-2);
   if (side === 'UNDER') {
     return settledTail.every(d => d <= 3) && settledTail.some(d => d <= 2);
@@ -211,10 +207,13 @@ export default function ManualTraderTab() {
   const [tradeToasts, setTradeToasts] = useState<TradeToast[]>([]);
   const [cooldownTicksRemaining, setCooldownTicksRemaining] = useState<number>(0);
   const [cursorHistory, setCursorHistory] = useState<number[]>([]);
+  const [latchedSignal, setLatchedSignal] = useState<LatchedSignal | null>(null);
 
   const blueprintDropdownRef = useRef<HTMLDivElement | null>(null);
   const marketDropdownRef = useRef<HTMLDivElement | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasFiredCurrentWindowRef = useRef<boolean>(false);
   const inFlightLockRef = useRef<boolean>(false);
   const trackedContractsRef = useRef<
     Record<number, { side: string; marketName: string; stake: number; currency: string }>
@@ -272,6 +271,9 @@ export default function ManualTraderTab() {
     localStorage.setItem('trader_selected_symbol', selectedSymbol);
     localStorage.setItem('trader_symbol_code', symbolCode);
     setCursorHistory([]);
+    setLatchedSignal(null);
+    hasFiredCurrentWindowRef.current = false;
+    if (latchTimerRef.current) clearTimeout(latchTimerRef.current);
   }, [selectedSymbol, symbolCode]);
 
   useEffect(() => {
@@ -285,6 +287,7 @@ export default function ManualTraderTab() {
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      if (latchTimerRef.current) clearTimeout(latchTimerRef.current);
     };
   }, []);
 
@@ -402,6 +405,40 @@ export default function ManualTraderTab() {
     armedDigit === targetDigit &&
     (signalDigit === null || signalDigit === undefined || armedDigit === signalDigit);
 
+  const isEntryWindowOptimal = isQuietEntryWindow(cursorHistory, signal.recommendedSide);
+
+  const isRawEntryConfirmed =
+    Boolean(signal.isReady) &&
+    Boolean(signal.recommendedSide) &&
+    isDigitArmed &&
+    isStakeValid &&
+    !isExecuting &&
+    cooldownTicksRemaining === 0 &&
+    isEntryWindowOptimal;
+
+  // One-shot rising-edge latch: fires ONCE when all conditions meet, holds brightly for 3 seconds
+  useEffect(() => {
+    if (!isRawEntryConfirmed) {
+      hasFiredCurrentWindowRef.current = false;
+      return;
+    }
+
+    if (!hasFiredCurrentWindowRef.current && armedDigit !== null && signal.recommendedSide) {
+      hasFiredCurrentWindowRef.current = true;
+
+      setLatchedSignal({
+        side: signal.recommendedSide,
+        digit: armedDigit,
+        confidence: signal.confidence,
+      });
+
+      if (latchTimerRef.current) clearTimeout(latchTimerRef.current);
+      latchTimerRef.current = setTimeout(() => {
+        setLatchedSignal(null);
+      }, 3000);
+    }
+  }, [isRawEntryConfirmed, armedDigit, signal.recommendedSide, signal.confidence]);
+
   const executeManualOrder = useCallback(
     async (direction: 'DIGITOVER' | 'DIGITUNDER') => {
       // Synchronous ref guard prevents rapid double-clicks within the same render frame
@@ -474,7 +511,9 @@ export default function ManualTraderTab() {
         } else if (buyRes?.buy) {
           const contractId = Number(buyRes.buy.contract_id);
 
-          // Immediately lock signals for the active trade duration + 3 buffer ticks
+          // Clear latched signal and lock signals for the active trade duration + 3 buffer ticks
+          setLatchedSignal(null);
+          if (latchTimerRef.current) clearTimeout(latchTimerRef.current);
           setCooldownTicksRemaining(Number(contractDuration) + 3);
 
           pushTradeToast(
@@ -557,16 +596,14 @@ export default function ManualTraderTab() {
       ? targetDigit
       : null;
 
-  const isEntryWindowOptimal = isQuietEntryWindow(cursorHistory, signal.recommendedSide);
-
   const canFireArmedSignal =
-    Boolean(signal.isReady) &&
-    Boolean(signal.recommendedSide) &&
-    isDigitArmed &&
+    latchedSignal !== null &&
     isStakeValid &&
     !isExecuting &&
-    cooldownTicksRemaining === 0 &&
-    isEntryWindowOptimal;
+    cooldownTicksRemaining === 0;
+
+  const isBrightOver = canFireArmedSignal && latchedSignal?.side === 'OVER';
+  const isBrightUnder = canFireArmedSignal && latchedSignal?.side === 'UNDER';
 
   const readyOtherMarket = Object.entries(marketStatuses || {}).find(
     ([code, st]) => code !== symbolCode && st.status === 'READY'
@@ -740,9 +777,9 @@ export default function ManualTraderTab() {
                 }
               : canFireArmedSignal
               ? {
-                  background: 'rgba(16, 185, 129, 0.18)',
-                  borderColor: '#10b981',
-                  boxShadow: '0 0 16px rgba(16, 185, 129, 0.25)',
+                  background: 'rgba(16, 185, 129, 0.28)',
+                  borderColor: '#34d399',
+                  boxShadow: '0 0 24px rgba(16, 185, 129, 0.55)',
                 }
               : digitNeedsArming !== null
               ? {
@@ -761,7 +798,7 @@ export default function ManualTraderTab() {
                 tradeFeedback?.includes(':-')
                   ? { background: '#fb7185', boxShadow: '0 0 10px #fb7185' }
                   : canFireArmedSignal || tradeFeedback
-                  ? { background: '#34d399', boxShadow: '0 0 10px #34d399' }
+                  ? { background: '#34d399', boxShadow: '0 0 16px #34d399' }
                   : digitNeedsArming !== null
                   ? { background: '#fbbf24', boxShadow: '0 0 10px #fbbf24' }
                   : undefined
@@ -776,15 +813,28 @@ export default function ManualTraderTab() {
             </span>
           </div>
 
-          {canFireArmedSignal ? (
+          {canFireArmedSignal && latchedSignal ? (
             <button
               type="button"
               className="manual-fire-btn"
+              style={{
+                background:
+                  latchedSignal.side === 'OVER'
+                    ? 'linear-gradient(135deg, #10b981 0%, #00f0ff 100%)'
+                    : 'linear-gradient(135deg, #f43f5e 0%, #fb7185 100%)',
+                color: latchedSignal.side === 'OVER' ? '#030712' : '#ffffff',
+                fontWeight: 900,
+                boxShadow:
+                  latchedSignal.side === 'OVER'
+                    ? '0 0 22px rgba(0, 240, 255, 0.75)'
+                    : '0 0 22px rgba(244, 63, 94, 0.75)',
+                transform: 'scale(1.03)',
+              }}
               onClick={() =>
-                executeManualOrder(signal.recommendedSide === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
+                executeManualOrder(latchedSignal.side === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
               }
             >
-              ⚡ FIRE {signal.recommendedSide} {armedDigit} ({signal.confidence}%)
+              ⚡ FIRE {latchedSignal.side} {latchedSignal.digit} ({latchedSignal.confidence}%)
             </button>
           ) : digitNeedsArming !== null && !isExecuting ? (
             <button
@@ -963,10 +1013,12 @@ export default function ManualTraderTab() {
                     cursor: 'not-allowed',
                     boxShadow: 'none',
                   }
-                : canFireArmedSignal && signal.recommendedSide === 'OVER'
+                : isBrightOver
                 ? {
-                    outline: '2px solid #34d399',
-                    boxShadow: '0 0 22px rgba(16, 185, 129, 0.65)',
+                    outline: '3px solid #34d399',
+                    boxShadow: '0 0 28px rgba(16, 185, 129, 0.9), inset 0 0 12px rgba(255, 255, 255, 0.25)',
+                    filter: 'brightness(1.18)',
+                    transform: 'translateY(-1px)',
                   }
                 : undefined
             }
@@ -989,10 +1041,12 @@ export default function ManualTraderTab() {
                     cursor: 'not-allowed',
                     boxShadow: 'none',
                   }
-                : canFireArmedSignal && signal.recommendedSide === 'UNDER'
+                : isBrightUnder
                 ? {
-                    outline: '2px solid #fb7185',
-                    boxShadow: '0 0 22px rgba(244, 63, 94, 0.65)',
+                    outline: '3px solid #fb7185',
+                    boxShadow: '0 0 28px rgba(244, 63, 94, 0.9), inset 0 0 12px rgba(255, 255, 255, 0.25)',
+                    filter: 'brightness(1.18)',
+                    transform: 'translateY(-1px)',
                   }
                 : undefined
             }
