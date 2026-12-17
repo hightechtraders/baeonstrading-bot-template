@@ -572,36 +572,51 @@ export default function ManualTraderTab() {
 
   const displayDigit = armedDigit ?? targetDigit;
 
+  const bannerClassName = [
+    'manual-status-banner',
+    isEntryConfirmed && !tradeFeedback ? 'manual-status-banner--entry-flash' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   const bannerStyle: React.CSSProperties | undefined = tradeFeedback
     ? {
         background:
           tradeFeedback.includes('Error') || tradeFeedback.includes('Rejected')
             ? 'rgba(244, 63, 94, 0.18)'
-            : 'rgba(16, 185, 129, 0.22)',
+            : 'rgba(0, 168, 107, 0.22)',
         borderColor:
           tradeFeedback.includes('Error') || tradeFeedback.includes('Rejected')
             ? '#f43f5e'
-            : '#10b981',
+            : '#00a86b',
       }
     : isEntryConfirmed
     ? {
-        background:
-          signal.recommendedSide === 'UNDER'
-            ? 'linear-gradient(90deg, rgba(244, 63, 94, 0.34) 0%, rgba(16, 185, 129, 0.28) 100%)'
-            : 'linear-gradient(90deg, rgba(16, 185, 129, 0.36) 0%, rgba(0, 240, 255, 0.24) 100%)',
+        background: 'rgba(0, 168, 107, 0.24)',
         border: '2px solid #00f0ff',
-        boxShadow: '0 0 28px rgba(0, 240, 255, 0.55), 0 0 14px rgba(16, 185, 129, 0.65)',
-      }
-    : digitNeedsArming !== null
-    ? {
-        background: 'rgba(245, 158, 11, 0.14)',
-        border: '1.5px solid #f59e0b',
-        boxShadow: '0 0 12px rgba(245, 158, 11, 0.2)',
       }
     : undefined;
 
   return (
     <div className="manual-trader-tab-container">
+      <style>{`
+        @keyframes cleanEntryBannerFlash {
+          0%, 100% {
+            background: rgba(0, 168, 107, 0.22);
+            border-color: #00f0ff;
+            box-shadow: 0 0 24px rgba(0, 240, 255, 0.75), 0 0 12px rgba(0, 168, 107, 0.65);
+          }
+          50% {
+            background: rgba(0, 240, 255, 0.26);
+            border-color: #34d399;
+            box-shadow: 0 0 34px rgba(52, 211, 153, 0.9), 0 0 18px rgba(0, 240, 255, 0.85);
+          }
+        }
+        .manual-status-banner--entry-flash {
+          animation: cleanEntryBannerFlash 0.65s ease-in-out infinite;
+        }
+      `}</style>
+
       {tradeToasts.length > 0 && (
         <div
           style={{
@@ -620,16 +635,16 @@ export default function ManualTraderTab() {
           {tradeToasts.map(t => {
             const accent =
               t.type === 'won'
-                ? '#10b981'
+                ? '#00a86b'
                 : t.type === 'lost' || t.type === 'error'
                 ? '#f43f5e'
-                : '#38bdf8';
+                : '#00f0ff';
 
             return (
               <div
                 key={t.id}
                 style={{
-                  background: 'rgba(15, 23, 42, 0.96)',
+                  background: 'rgba(3, 7, 18, 0.96)',
                   border: `1px solid ${accent}`,
                   borderLeft: `4px solid ${accent}`,
                   borderRadius: '10px',
@@ -673,7 +688,7 @@ export default function ManualTraderTab() {
                       fontSize: '0.68rem',
                       fontWeight: 800,
                       color: '#34d399',
-                      background: 'rgba(16, 185, 129, 0.16)',
+                      background: 'rgba(0, 168, 107, 0.18)',
                       padding: '2px 6px',
                       borderRadius: '4px',
                     }}
@@ -712,8 +727,8 @@ export default function ManualTraderTab() {
                           fontSize: '0.66rem',
                           fontWeight: 900,
                           color: '#34d399',
-                          background: 'rgba(16, 185, 129, 0.2)',
-                          border: '1px solid rgba(52, 211, 153, 0.4)',
+                          background: 'rgba(0, 168, 107, 0.22)',
+                          border: '1px solid rgba(52, 211, 153, 0.45)',
                           padding: '2px 6px',
                           borderRadius: '4px',
                         }}
@@ -726,8 +741,8 @@ export default function ManualTraderTab() {
                         style={{
                           fontSize: '0.66rem',
                           fontWeight: 800,
-                          color: '#38bdf8',
-                          background: 'rgba(56, 189, 248, 0.15)',
+                          color: '#00f0ff',
+                          background: 'rgba(0, 240, 255, 0.14)',
                           padding: '2px 6px',
                           borderRadius: '4px',
                         }}
@@ -742,7 +757,7 @@ export default function ManualTraderTab() {
           )}
         </div>
 
-        <div className="manual-status-banner" style={bannerStyle}>
+        <div className={bannerClassName} style={bannerStyle}>
           <div className="manual-status-content">
             <span
               className="manual-status-pulse"
@@ -752,28 +767,24 @@ export default function ManualTraderTab() {
                   : isEntryConfirmed
                   ? {
                       background: '#00f0ff',
-                      boxShadow: '0 0 18px #00f0ff, 0 0 8px #34d399',
+                      boxShadow: '0 0 18px #00f0ff, 0 0 10px #34d399',
                       transform: 'scale(1.25)',
                     }
                   : tradeFeedback
                   ? { background: '#34d399', boxShadow: '0 0 14px #34d399' }
-                  : digitNeedsArming !== null
-                  ? { background: '#fbbf24', boxShadow: '0 0 10px #fbbf24' }
                   : undefined
               }
             />
             <span
               className="manual-status-text"
               style={
-                isEntryConfirmed
-                  ? { color: '#ffffff', fontWeight: 800, letterSpacing: '0.2px' }
-                  : digitNeedsArming !== null
-                  ? { color: '#fde68a', fontWeight: 700 }
+                isEntryConfirmed && !tradeFeedback
+                  ? { color: '#ffffff', fontWeight: 900, letterSpacing: '0.25px' }
                   : undefined
               }
             >
               {isEntryConfirmed && !tradeFeedback
-                ? `ENTRY CONFIRMED — ${signal.headline}`
+                ? `CLEAR ENTRY — ${signal.headline}`
                 : `AI Engine: ${
                     tradeFeedback ||
                     (digitNeedsArming !== null
@@ -788,17 +799,11 @@ export default function ManualTraderTab() {
               type="button"
               className="manual-fire-btn"
               style={{
-                background:
-                  signal.recommendedSide === 'OVER'
-                    ? 'linear-gradient(135deg, #00f0ff 0%, #34d399 100%)'
-                    : 'linear-gradient(135deg, #fb7185 0%, #f43f5e 100%)',
-                color: signal.recommendedSide === 'OVER' ? '#030712' : '#ffffff',
+                background: 'linear-gradient(135deg, #00f0ff 0%, #00a86b 100%)',
+                color: '#030712',
                 fontWeight: 900,
-                border: '1px solid rgba(255, 255, 255, 0.55)',
-                boxShadow:
-                  signal.recommendedSide === 'OVER'
-                    ? '0 0 24px rgba(0, 240, 255, 0.85)'
-                    : '0 0 24px rgba(244, 63, 94, 0.85)',
+                border: '1px solid #ffffff',
+                boxShadow: '0 0 24px rgba(0, 240, 255, 0.85)',
                 transform: 'scale(1.04)',
               }}
               onClick={() =>
@@ -811,12 +816,6 @@ export default function ManualTraderTab() {
             <button
               type="button"
               className="manual-arm-btn"
-              style={{
-                background: 'rgba(245, 158, 11, 0.2)',
-                color: '#fcd34d',
-                border: '1px solid rgba(245, 158, 11, 0.55)',
-                fontWeight: 700,
-              }}
               onClick={() => handleArmDigit(digitNeedsArming)}
             >
               🎯 ARM DIGIT {digitNeedsArming}
