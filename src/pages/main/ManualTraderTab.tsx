@@ -28,7 +28,7 @@ const BLUEPRINT_OPTIONS: {
   {
     id: 'OVER_2_UNDER_7_RED_CURSOR',
     label: 'Over 2 / Under 7 (Red Ring + Skew)',
-    defaultDigit: 7,
+    defaultDigit: 2,
     defaultDuration: 1,
   },
   {
@@ -151,7 +151,12 @@ export default function ManualTraderTab() {
 
   const [targetDigit, setTargetDigit] = useState<number>(() => {
     const saved = localStorage.getItem('trader_target_digit');
-    return saved !== null ? parseInt(saved, 10) : 3;
+    return saved !== null ? parseInt(saved, 10) : 2;
+  });
+
+  const [armedDigit, setArmedDigit] = useState<number>(() => {
+    const saved = localStorage.getItem('trader_target_digit');
+    return saved !== null ? parseInt(saved, 10) : 2;
   });
 
   const [contractDuration, setContractDuration] = useState<number>(() => {
@@ -164,6 +169,7 @@ export default function ManualTraderTab() {
   });
 
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
+  const [openContractIds, setOpenContractIds] = useState<number[]>([]);
   const [tradeFeedback, setTradeFeedback] = useState<string | null>(null);
   const [tradeToasts, setTradeToasts] = useState<TradeToast[]>([]);
   const [cooldownTicksRemaining, setCooldownTicksRemaining] = useState<number>(0);
@@ -172,9 +178,52 @@ export default function ManualTraderTab() {
   const marketDropdownRef = useRef<HTMLDivElement | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlightLockRef = useRef<boolean>(false);
+  const contractTimersRef = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
   const trackedContractsRef = useRef<
     Record<number, { side: string; marketName: string; stake: number; currency: string }>
   >({});
+
+  const clearContractWatchdog = useCallback((contractId: number) => {
+    const timer = contractTimersRef.current[contractId];
+    if (timer) {
+      clearTimeout(timer);
+      delete contractTimersRef.current[contractId];
+    }
+  }, []);
+
+  const releaseContractLock = useCallback(
+    (contractId: number) => {
+      clearContractWatchdog(contractId);
+      delete trackedContractsRef.current[contractId];
+      setOpenContractIds(prev => prev.filter(id => id !== contractId));
+    },
+    [clearContractWatchdog]
+  );
+
+  const armContractWatchdog = useCallback(
+    (contractId: number, durationTicks: number) => {
+      clearContractWatchdog(contractId);
+      // Scale timeout by tick duration + buffer so dropped settlement events never lock buttons forever
+      const timeoutMs = Math.max(8000, Number(durationTicks || 1) * 2500 + 5000);
+      contractTimersRef.current[contractId] = setTimeout(() => {
+        releaseContractLock(contractId);
+      }, timeoutMs);
+    },
+    [clearContractWatchdog, releaseContractLock]
+  );
+
+  const hasOpenContract = openContractIds.length > 0;
+  const isLockedForActiveContract = isExecuting || hasOpenContract;
+
+  // Arming digit 2 pairs Over 2 with Under 7 (+5 offset, clamped to 9)
+  const overBarrier = armedDigit;
+  const underBarrier = Math.min(9, armedDigit + 5);
+
+  const armDigit = useCallback((digit: number) => {
+    const clamped = Math.max(0, Math.min(9, digit));
+    setTargetDigit(clamped);
+    setArmedDigit(clamped);
+  }, []);
 
   const pushTradeToast = useCallback((toast: Omit<TradeToast, 'id'>, durationMs = 5500) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -235,6 +284,8 @@ export default function ManualTraderTab() {
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      Object.values(contractTimersRef.current).forEach(clearTimeout);
+      contractTimersRef.current = {};
     };
   }, []);
 
@@ -268,13 +319,11 @@ export default function ManualTraderTab() {
             Boolean(poc.is_settleable);
 
           if (meta && isSettled) {
-            delete trackedContractsRef.current[contractId];
-
             const profit = Number(poc.profit ?? 0);
             const isWin = profit > 0;
             const formattedPnL = `${profit >= 0 ? '+' : ''}${profit.toFixed(2)} ${meta.currency}`;
 
-            // Asymmetric cooldown: 3 ticks after a win, 7 ticks after a loss to let digit clusters clear
+            releaseContractLock(contractId);
             setCooldownTicksRemaining(isWin ? 3 : 7);
 
             pushTradeToast(
@@ -315,7 +364,7 @@ export default function ManualTraderTab() {
       clearInterval(attach);
       if (socket) socket.removeEventListener('message', onContractMessage);
     };
-  }, [pushTradeToast, showTransientFeedback]);
+  }, [pushTradeToast, releaseContractLock, showTransientFeedback]);
 
   const {
     digitStats,
@@ -329,24 +378,29 @@ export default function ManualTraderTab() {
     canBuyUnder,
   } = useManualMultiStream(
     symbolCode,
-    targetDigit,
+    armedDigit,
     contractDuration,
     manualStake,
     strategyPreset,
     cooldownTicksRemaining
   );
 
+  const isInCooldown = cooldownTicksRemaining > 0;
+  const isOverBlocked = !canBuyOver;
+  const isUnderBlocked = !canBuyUnder;
+
   const executeManualOrder = useCallback(
     async (direction: 'DIGITOVER' | 'DIGITUNDER') => {
-      // Synchronous ref guard prevents rapid double-clicks within the same render frame
-      if (inFlightLockRef.current || isExecuting || !isStakeValid || cooldownTicksRemaining > 0) return;
+      if (inFlightLockRef.current || isLockedForActiveContract || !isStakeValid || isInCooldown) return;
       if (direction === 'DIGITOVER' && !canBuyOver) return;
       if (direction === 'DIGITUNDER' && !canBuyUnder) return;
 
+      const isOver = direction === 'DIGITOVER';
+      const activeBarrier = isOver ? overBarrier : underBarrier;
       const stakeAmount = Number(Number(manualStake).toFixed(2));
       const currency = api_base?.account_info?.currency || 'USD';
-      const label = direction === 'DIGITOVER' ? 'OVER' : 'UNDER';
-      const sideTitle = direction === 'DIGITOVER' ? 'Over' : 'Under';
+      const label = isOver ? `OVER ${activeBarrier}` : `UNDER ${activeBarrier}`;
+      const sideTitle = isOver ? `Over ${activeBarrier}` : `Under ${activeBarrier}`;
 
       const matchedMarket =
         markets.find(m => m.code === symbolCode) ||
@@ -361,7 +415,7 @@ export default function ManualTraderTab() {
 
       inFlightLockRef.current = true;
       setIsExecuting(true);
-      setTradeFeedback(`Pricing ${label} ${targetDigit} on ${activeMarketCode}...`);
+      setTradeFeedback(`Pricing ${label} on ${activeMarketCode}...`);
 
       try {
         const proposalRes = await api_base.api.send({
@@ -373,7 +427,7 @@ export default function ManualTraderTab() {
           duration: Number(contractDuration),
           duration_unit: 't',
           underlying_symbol: activeMarketCode,
-          barrier: String(targetDigit),
+          barrier: String(activeBarrier),
         });
 
         if (proposalRes?.error) {
@@ -388,7 +442,7 @@ export default function ManualTraderTab() {
           return;
         }
 
-        setTradeFeedback(`Executing ${label} ${targetDigit} on ${activeMarketCode}...`);
+        setTradeFeedback(`Executing ${label} on ${activeMarketCode}...`);
         const buyRes = await api_base.api.send({
           buy: proposalId,
           price: stakeAmount,
@@ -400,7 +454,9 @@ export default function ManualTraderTab() {
         } else if (buyRes?.buy) {
           const contractId = Number(buyRes.buy.contract_id);
 
-          // Immediately lock signals for the active trade duration + 3 buffer ticks
+          // Lock purchase buttons while this bought contract is open, with a safety fallback timer
+          setOpenContractIds(prev => (prev.includes(contractId) ? prev : [...prev, contractId]));
+          armContractWatchdog(contractId, Number(contractDuration));
           setCooldownTicksRemaining(Number(contractDuration) + 3);
 
           pushTradeToast(
@@ -413,7 +469,7 @@ export default function ManualTraderTab() {
           );
 
           showTransientFeedback(
-            `Trade opened: ${sideTitle} ${targetDigit} on ${activeMarketName} | Stake: ${stakeAmount.toFixed(2)} ${currency}`
+            `Trade opened: ${sideTitle} on ${activeMarketName} | Stake: ${stakeAmount.toFixed(2)} ${currency}`
           );
 
           trackedContractsRef.current[contractId] = {
@@ -431,7 +487,7 @@ export default function ManualTraderTab() {
             })
             .catch(() => {});
         } else {
-          showTransientFeedback(`Order sent for ${label} ${targetDigit} on ${activeMarketCode}.`);
+          showTransientFeedback(`Order sent for ${label} on ${activeMarketCode}.`);
         }
       } catch (err: any) {
         const msg = err?.error?.message || err?.message || 'Order execution failed.';
@@ -443,24 +499,26 @@ export default function ManualTraderTab() {
       }
     },
     [
+      armContractWatchdog,
       canBuyOver,
       canBuyUnder,
       contractDuration,
-      cooldownTicksRemaining,
-      isExecuting,
+      isInCooldown,
+      isLockedForActiveContract,
       isStakeValid,
       manualStake,
+      overBarrier,
       pushTradeToast,
       selectedSymbol,
       showTransientFeedback,
       symbolCode,
-      targetDigit,
+      underBarrier,
     ]
   );
 
   const handleSelectBlueprint = (option: (typeof BLUEPRINT_OPTIONS)[number]) => {
     setStrategyPreset(option.id);
-    setTargetDigit(option.defaultDigit);
+    armDigit(option.defaultDigit);
     setContractDuration(option.defaultDuration);
     setIsBlueprintDropdownOpen(false);
   };
@@ -468,15 +526,30 @@ export default function ManualTraderTab() {
   const activeBlueprint =
     BLUEPRINT_OPTIONS.find(b => b.id === strategyPreset) || BLUEPRINT_OPTIONS[0];
 
-  const isOverDisabled = !canBuyOver || isExecuting;
-  const isUnderDisabled = !canBuyUnder || isExecuting;
   const currency = api_base?.account_info?.currency || 'USD';
 
-  const hasOppositeSwitchPrompt =
-    !signal.isReady &&
-    signal.recommendedDigit !== null &&
-    signal.recommendedDigit !== undefined &&
-    signal.recommendedDigit !== targetDigit;
+  const signalDigit: number | null | undefined =
+    (signal as any)?.recommendedDigit ?? (signal as any)?.digit ?? null;
+
+  const signalMatchesArmed =
+    signalDigit === null || signalDigit === undefined || signalDigit === armedDigit;
+
+  const recommendedSide: 'OVER' | 'UNDER' | null =
+    signal.isReady && signalMatchesArmed && !isInCooldown
+      ? signal.recommendedSide === 'OVER' || signal.recommendedSide === 'UNDER'
+        ? signal.recommendedSide
+        : null
+      : null;
+
+  const isRecommendedSideBlocked =
+    (recommendedSide === 'OVER' && isOverBlocked) ||
+    (recommendedSide === 'UNDER' && isUnderBlocked);
+
+  const canFireSignal =
+    recommendedSide !== null &&
+    !isRecommendedSideBlocked &&
+    isStakeValid &&
+    !isLockedForActiveContract;
 
   const readyOtherMarket = Object.entries(marketStatuses || {}).find(
     ([code, st]) => code !== symbolCode && st.status === 'READY'
@@ -585,7 +658,7 @@ export default function ManualTraderTab() {
                       setSelectedSymbol(m.name);
                       setSymbolCode(m.code);
                       if (mState?.digit !== null && mState?.digit !== undefined) {
-                        setTargetDigit(mState.digit);
+                        armDigit(mState.digit);
                       }
                       setIsMarketDropdownOpen(false);
                     }}
@@ -645,7 +718,7 @@ export default function ManualTraderTab() {
                       ? '#f43f5e'
                       : '#10b981',
                 }
-              : signal.isReady
+              : canFireSignal
               ? {
                   background: 'rgba(16, 185, 129, 0.18)',
                   borderColor: '#10b981',
@@ -662,24 +735,35 @@ export default function ManualTraderTab() {
                 tradeFeedback?.includes('Rejected') ||
                 tradeFeedback?.includes(':-')
                   ? { background: '#fb7185', boxShadow: '0 0 10px #fb7185' }
-                  : signal.isReady || tradeFeedback
+                  : canFireSignal || tradeFeedback
                   ? { background: '#34d399', boxShadow: '0 0 10px #34d399' }
                   : undefined
               }
             />
-            <span className="manual-status-text">AI Engine: {tradeFeedback || signal.headline}</span>
+            <span className="manual-status-text">
+              AI Engine: {tradeFeedback || signal.headline} · Armed: {armedDigit} (Over {overBarrier} / Under {underBarrier})
+            </span>
           </div>
 
-          {signal.isReady && signal.recommendedSide && isStakeValid && !isExecuting ? (
+          {canFireSignal && recommendedSide ? (
             <button
+              type="button"
               className="manual-fire-btn"
               onClick={() =>
-                executeManualOrder(signal.recommendedSide === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
+                executeManualOrder(recommendedSide === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
               }
             >
-              ⚡ FIRE {signal.recommendedSide} {targetDigit} ({signal.confidence}%)
+              ⚡ FIRE {recommendedSide} {recommendedSide === 'OVER' ? overBarrier : underBarrier} ({signal.confidence}%)
             </button>
-          ) : !signal.isReady && readyOtherMarket && !isExecuting ? (
+          ) : signal.isReady && !signalMatchesArmed && signalDigit !== null && signalDigit !== undefined && !isLockedForActiveContract ? (
+            <button
+              type="button"
+              className="manual-arm-btn"
+              onClick={() => armDigit(signalDigit)}
+            >
+              🎯 ARM DIGIT {signalDigit}
+            </button>
+          ) : !signal.isReady && readyOtherMarket && !isLockedForActiveContract ? (
             <button
               type="button"
               className="manual-arm-btn"
@@ -690,26 +774,23 @@ export default function ManualTraderTab() {
                   setSelectedSymbol(found.name);
                   setSymbolCode(found.code);
                   if (st.digit !== null && st.digit !== undefined) {
-                    setTargetDigit(st.digit);
+                    armDigit(st.digit);
                   }
                 }
               }}
             >
               ⚡ {readyOtherMarket[0]} ({readyOtherMarket[1].side} {readyOtherMarket[1].digit})
             </button>
-          ) : hasOppositeSwitchPrompt ? (
-            <button
-              className="manual-arm-btn"
-              onClick={() => setTargetDigit(signal.recommendedDigit!)}
-            >
-              🎯 ARM DIGIT {signal.recommendedDigit}
-            </button>
           ) : (
             <span className="manual-status-badge">
               {isExecuting
                 ? 'EXECUTING...'
-                : cooldownTicksRemaining > 0
+                : hasOpenContract
+                ? 'CONTRACT ACTIVE'
+                : isInCooldown
                 ? `COOLDOWN (${cooldownTicksRemaining}T)`
+                : recommendedSide && isRecommendedSideBlocked
+                ? `${recommendedSide} BLOCKED`
                 : signal.isReady
                 ? `${signal.confidence}% READY`
                 : 'LIVE FEED'}
@@ -720,7 +801,7 @@ export default function ManualTraderTab() {
         <div className="digit-stats-grid">
           <div className="digit-stats-grid__inner">
             {digitStats.map(item => {
-              const isSelected = targetDigit === item.digit;
+              const isSelected = armedDigit === item.digit;
               const isCursorHere = cursorDigit === item.digit;
               let cardModifier = '';
               if (isSelected) cardModifier = 'digit-gauge-card--selected';
@@ -730,7 +811,7 @@ export default function ManualTraderTab() {
               return (
                 <div
                   key={item.digit}
-                  onClick={() => setTargetDigit(item.digit)}
+                  onClick={() => armDigit(item.digit)}
                   className={`digit-gauge-card ${cardModifier}`}
                 >
                   <ProfessionalDigitGauge
@@ -780,8 +861,10 @@ export default function ManualTraderTab() {
           </div>
 
           <div className="config-item">
-            <span className="config-label">Target Digit</span>
-            <span className="config-value highlight-digit">{targetDigit}</span>
+            <span className="config-label">Armed Digit</span>
+            <span className="config-value highlight-digit">
+              {armedDigit} (O:{overBarrier} / U:{underBarrier})
+            </span>
           </div>
 
           <div className="config-item">
@@ -841,17 +924,21 @@ export default function ManualTraderTab() {
 
         <div className="manual-trader-buttons-grid">
           <button
-            disabled={isOverDisabled}
-            onClick={() => executeManualOrder('DIGITOVER')}
+            type="button"
+            disabled={isLockedForActiveContract}
+            onClick={() => {
+              if (isOverBlocked || isInCooldown) return;
+              executeManualOrder('DIGITOVER');
+            }}
             style={
-              isOverDisabled
+              isLockedForActiveContract
                 ? {
                     opacity: 0.4,
                     filter: 'grayscale(100%)',
                     cursor: 'not-allowed',
                     boxShadow: 'none',
                   }
-                : signal.isReady && signal.recommendedSide === 'OVER'
+                : recommendedSide === 'OVER' && !isOverBlocked
                 ? {
                     outline: '2px solid #34d399',
                     boxShadow: '0 0 22px rgba(16, 185, 129, 0.65)',
@@ -860,23 +947,39 @@ export default function ManualTraderTab() {
             }
             className="manual-trader-btn manual-trader-btn--over"
           >
-            <span className="manual-trader-btn-label">Purchase Over ({contractDuration} Ticks)</span>
-            <span className="manual-trader-btn-main">OVER {targetDigit}</span>
-            <span className="manual-trader-btn-payout">Payout: {payouts.over}</span>
+            <span className="manual-trader-btn-label">
+              {isExecuting
+                ? 'Executing...'
+                : hasOpenContract
+                ? 'Contract Active...'
+                : isOverBlocked
+                ? `OVER ${overBarrier} BLOCKED`
+                : isInCooldown
+                ? `Cooldown (${cooldownTicksRemaining}T)`
+                : `Purchase Over (${contractDuration} Ticks)`}
+            </span>
+            <span className="manual-trader-btn-main">OVER {overBarrier}</span>
+            <span className="manual-trader-btn-payout">
+              {isOverBlocked ? 'Side Blocked' : `Payout: ${payouts.over}`}
+            </span>
           </button>
 
           <button
-            disabled={isUnderDisabled}
-            onClick={() => executeManualOrder('DIGITUNDER')}
+            type="button"
+            disabled={isLockedForActiveContract}
+            onClick={() => {
+              if (isUnderBlocked || isInCooldown) return;
+              executeManualOrder('DIGITUNDER');
+            }}
             style={
-              isUnderDisabled
+              isLockedForActiveContract
                 ? {
                     opacity: 0.4,
                     filter: 'grayscale(100%)',
                     cursor: 'not-allowed',
                     boxShadow: 'none',
                   }
-                : signal.isReady && signal.recommendedSide === 'UNDER'
+                : recommendedSide === 'UNDER' && !isUnderBlocked
                 ? {
                     outline: '2px solid #fb7185',
                     boxShadow: '0 0 22px rgba(244, 63, 94, 0.65)',
@@ -885,9 +988,21 @@ export default function ManualTraderTab() {
             }
             className="manual-trader-btn manual-trader-btn--under"
           >
-            <span className="manual-trader-btn-label">Purchase Under ({contractDuration} Ticks)</span>
-            <span className="manual-trader-btn-main">UNDER {targetDigit}</span>
-            <span className="manual-trader-btn-payout">Payout: {payouts.under}</span>
+            <span className="manual-trader-btn-label">
+              {isExecuting
+                ? 'Executing...'
+                : hasOpenContract
+                ? 'Contract Active...'
+                : isUnderBlocked
+                ? `UNDER ${underBarrier} BLOCKED`
+                : isInCooldown
+                ? `Cooldown (${cooldownTicksRemaining}T)`
+                : `Purchase Under (${contractDuration} Ticks)`}
+            </span>
+            <span className="manual-trader-btn-main">UNDER {underBarrier}</span>
+            <span className="manual-trader-btn-payout">
+              {isUnderBlocked ? 'Side Blocked' : `Payout: ${payouts.under}`}
+            </span>
           </button>
         </div>
       </div>
