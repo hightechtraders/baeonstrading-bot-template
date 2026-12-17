@@ -154,6 +154,11 @@ export default function ManualTraderTab() {
     return saved !== null ? parseInt(saved, 10) : 3;
   });
 
+  const [armedDigit, setArmedDigit] = useState<number | null>(() => {
+    const saved = localStorage.getItem('trader_target_digit');
+    return saved !== null ? parseInt(saved, 10) : 3;
+  });
+
   const [contractDuration, setContractDuration] = useState<number>(() => {
     const savedDuration = localStorage.getItem('trader_contract_duration');
     return savedDuration !== null ? parseInt(savedDuration, 10) : 1;
@@ -175,6 +180,11 @@ export default function ManualTraderTab() {
   const trackedContractsRef = useRef<
     Record<number, { side: string; marketName: string; stake: number; currency: string }>
   >({});
+
+  const handleArmDigit = useCallback((digit: number) => {
+    setTargetDigit(digit);
+    setArmedDigit(digit);
+  }, []);
 
   const pushTradeToast = useCallback((toast: Omit<TradeToast, 'id'>, durationMs = 5500) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -329,17 +339,31 @@ export default function ManualTraderTab() {
     canBuyUnder,
   } = useManualMultiStream(
     symbolCode,
-    targetDigit,
+    armedDigit ?? targetDigit,
     contractDuration,
     manualStake,
     strategyPreset,
     cooldownTicksRemaining
   );
 
+  const signalDigit: number | null | undefined =
+    signal.recommendedDigit !== null && signal.recommendedDigit !== undefined
+      ? signal.recommendedDigit
+      : targetDigit;
+
+  const isDigitArmed =
+    armedDigit !== null &&
+    armedDigit === targetDigit &&
+    (signalDigit === null || signalDigit === undefined || armedDigit === signalDigit);
+
   const executeManualOrder = useCallback(
     async (direction: 'DIGITOVER' | 'DIGITUNDER') => {
       // Synchronous ref guard prevents rapid double-clicks within the same render frame
       if (inFlightLockRef.current || isExecuting || !isStakeValid || cooldownTicksRemaining > 0) return;
+      if (!isDigitArmed || armedDigit === null) {
+        showTransientFeedback(`Please arm Digit ${signalDigit ?? targetDigit} before firing.`);
+        return;
+      }
       if (direction === 'DIGITOVER' && !canBuyOver) return;
       if (direction === 'DIGITUNDER' && !canBuyUnder) return;
 
@@ -361,7 +385,7 @@ export default function ManualTraderTab() {
 
       inFlightLockRef.current = true;
       setIsExecuting(true);
-      setTradeFeedback(`Pricing ${label} ${targetDigit} on ${activeMarketCode}...`);
+      setTradeFeedback(`Pricing ${label} ${armedDigit} on ${activeMarketCode}...`);
 
       try {
         const proposalRes = await api_base.api.send({
@@ -373,7 +397,7 @@ export default function ManualTraderTab() {
           duration: Number(contractDuration),
           duration_unit: 't',
           underlying_symbol: activeMarketCode,
-          barrier: String(targetDigit),
+          barrier: String(armedDigit),
         });
 
         if (proposalRes?.error) {
@@ -388,7 +412,7 @@ export default function ManualTraderTab() {
           return;
         }
 
-        setTradeFeedback(`Executing ${label} ${targetDigit} on ${activeMarketCode}...`);
+        setTradeFeedback(`Executing ${label} ${armedDigit} on ${activeMarketCode}...`);
         const buyRes = await api_base.api.send({
           buy: proposalId,
           price: stakeAmount,
@@ -413,7 +437,7 @@ export default function ManualTraderTab() {
           );
 
           showTransientFeedback(
-            `Trade opened: ${sideTitle} ${targetDigit} on ${activeMarketName} | Stake: ${stakeAmount.toFixed(2)} ${currency}`
+            `Trade opened: ${sideTitle} ${armedDigit} on ${activeMarketName} | Stake: ${stakeAmount.toFixed(2)} ${currency}`
           );
 
           trackedContractsRef.current[contractId] = {
@@ -431,7 +455,7 @@ export default function ManualTraderTab() {
             })
             .catch(() => {});
         } else {
-          showTransientFeedback(`Order sent for ${label} ${targetDigit} on ${activeMarketCode}.`);
+          showTransientFeedback(`Order sent for ${label} ${armedDigit} on ${activeMarketCode}.`);
         }
       } catch (err: any) {
         const msg = err?.error?.message || err?.message || 'Order execution failed.';
@@ -443,16 +467,19 @@ export default function ManualTraderTab() {
       }
     },
     [
+      armedDigit,
       canBuyOver,
       canBuyUnder,
       contractDuration,
       cooldownTicksRemaining,
+      isDigitArmed,
       isExecuting,
       isStakeValid,
       manualStake,
       pushTradeToast,
       selectedSymbol,
       showTransientFeedback,
+      signalDigit,
       symbolCode,
       targetDigit,
     ]
@@ -461,6 +488,7 @@ export default function ManualTraderTab() {
   const handleSelectBlueprint = (option: (typeof BLUEPRINT_OPTIONS)[number]) => {
     setStrategyPreset(option.id);
     setTargetDigit(option.defaultDigit);
+    setArmedDigit(null);
     setContractDuration(option.defaultDuration);
     setIsBlueprintDropdownOpen(false);
   };
@@ -468,15 +496,24 @@ export default function ManualTraderTab() {
   const activeBlueprint =
     BLUEPRINT_OPTIONS.find(b => b.id === strategyPreset) || BLUEPRINT_OPTIONS[0];
 
-  const isOverDisabled = !canBuyOver || isExecuting;
-  const isUnderDisabled = !canBuyUnder || isExecuting;
+  const isOverDisabled = !canBuyOver || isExecuting || !isDigitArmed;
+  const isUnderDisabled = !canBuyUnder || isExecuting || !isDigitArmed;
   const currency = api_base?.account_info?.currency || 'USD';
 
-  const hasOppositeSwitchPrompt =
-    !signal.isReady &&
-    signal.recommendedDigit !== null &&
-    signal.recommendedDigit !== undefined &&
-    signal.recommendedDigit !== targetDigit;
+  const digitNeedsArming =
+    signalDigit !== null && signalDigit !== undefined && armedDigit !== signalDigit
+      ? signalDigit
+      : armedDigit !== targetDigit
+      ? targetDigit
+      : null;
+
+  const canFireArmedSignal =
+    Boolean(signal.isReady) &&
+    Boolean(signal.recommendedSide) &&
+    isDigitArmed &&
+    isStakeValid &&
+    !isExecuting &&
+    cooldownTicksRemaining === 0;
 
   const readyOtherMarket = Object.entries(marketStatuses || {}).find(
     ([code, st]) => code !== symbolCode && st.status === 'READY'
@@ -485,6 +522,8 @@ export default function ManualTraderTab() {
   const openMarketsCount = Object.values(marketStatuses || {}).filter(
     m => m.status === 'READY' || m.status === 'ARMED'
   ).length;
+
+  const displayDigit = armedDigit ?? targetDigit;
 
   return (
     <div className="manual-trader-tab-container">
@@ -586,6 +625,7 @@ export default function ManualTraderTab() {
                       setSymbolCode(m.code);
                       if (mState?.digit !== null && mState?.digit !== undefined) {
                         setTargetDigit(mState.digit);
+                        setArmedDigit(null);
                       }
                       setIsMarketDropdownOpen(false);
                     }}
@@ -645,11 +685,16 @@ export default function ManualTraderTab() {
                       ? '#f43f5e'
                       : '#10b981',
                 }
-              : signal.isReady
+              : canFireArmedSignal
               ? {
                   background: 'rgba(16, 185, 129, 0.18)',
                   borderColor: '#10b981',
                   boxShadow: '0 0 16px rgba(16, 185, 129, 0.25)',
+                }
+              : digitNeedsArming !== null
+              ? {
+                  background: 'rgba(245, 158, 11, 0.15)',
+                  borderColor: '#f59e0b',
                 }
               : undefined
           }
@@ -662,22 +707,39 @@ export default function ManualTraderTab() {
                 tradeFeedback?.includes('Rejected') ||
                 tradeFeedback?.includes(':-')
                   ? { background: '#fb7185', boxShadow: '0 0 10px #fb7185' }
-                  : signal.isReady || tradeFeedback
+                  : canFireArmedSignal || tradeFeedback
                   ? { background: '#34d399', boxShadow: '0 0 10px #34d399' }
+                  : digitNeedsArming !== null
+                  ? { background: '#fbbf24', boxShadow: '0 0 10px #fbbf24' }
                   : undefined
               }
             />
-            <span className="manual-status-text">AI Engine: {tradeFeedback || signal.headline}</span>
+            <span className="manual-status-text">
+              AI Engine:{' '}
+              {tradeFeedback ||
+                (digitNeedsArming !== null
+                  ? `Arm Digit ${digitNeedsArming} before firing (Armed: ${armedDigit ?? 'None'})`
+                  : signal.headline)}
+            </span>
           </div>
 
-          {signal.isReady && signal.recommendedSide && isStakeValid && !isExecuting ? (
+          {canFireArmedSignal ? (
             <button
+              type="button"
               className="manual-fire-btn"
               onClick={() =>
                 executeManualOrder(signal.recommendedSide === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER')
               }
             >
-              ⚡ FIRE {signal.recommendedSide} {targetDigit} ({signal.confidence}%)
+              ⚡ FIRE {signal.recommendedSide} {armedDigit} ({signal.confidence}%)
+            </button>
+          ) : digitNeedsArming !== null && !isExecuting ? (
+            <button
+              type="button"
+              className="manual-arm-btn"
+              onClick={() => handleArmDigit(digitNeedsArming)}
+            >
+              🎯 ARM DIGIT {digitNeedsArming}
             </button>
           ) : !signal.isReady && readyOtherMarket && !isExecuting ? (
             <button
@@ -691,18 +753,12 @@ export default function ManualTraderTab() {
                   setSymbolCode(found.code);
                   if (st.digit !== null && st.digit !== undefined) {
                     setTargetDigit(st.digit);
+                    setArmedDigit(null);
                   }
                 }
               }}
             >
               ⚡ {readyOtherMarket[0]} ({readyOtherMarket[1].side} {readyOtherMarket[1].digit})
-            </button>
-          ) : hasOppositeSwitchPrompt ? (
-            <button
-              className="manual-arm-btn"
-              onClick={() => setTargetDigit(signal.recommendedDigit!)}
-            >
-              🎯 ARM DIGIT {signal.recommendedDigit}
             </button>
           ) : (
             <span className="manual-status-badge">
@@ -720,7 +776,7 @@ export default function ManualTraderTab() {
         <div className="digit-stats-grid">
           <div className="digit-stats-grid__inner">
             {digitStats.map(item => {
-              const isSelected = targetDigit === item.digit;
+              const isSelected = armedDigit === item.digit;
               const isCursorHere = cursorDigit === item.digit;
               let cardModifier = '';
               if (isSelected) cardModifier = 'digit-gauge-card--selected';
@@ -730,7 +786,7 @@ export default function ManualTraderTab() {
               return (
                 <div
                   key={item.digit}
-                  onClick={() => setTargetDigit(item.digit)}
+                  onClick={() => handleArmDigit(item.digit)}
                   className={`digit-gauge-card ${cardModifier}`}
                 >
                   <ProfessionalDigitGauge
@@ -781,7 +837,9 @@ export default function ManualTraderTab() {
 
           <div className="config-item">
             <span className="config-label">Target Digit</span>
-            <span className="config-value highlight-digit">{targetDigit}</span>
+            <span className="config-value highlight-digit">
+              {targetDigit} {isDigitArmed ? `(Armed: ${armedDigit})` : '(Un-armed)'}
+            </span>
           </div>
 
           <div className="config-item">
@@ -841,6 +899,7 @@ export default function ManualTraderTab() {
 
         <div className="manual-trader-buttons-grid">
           <button
+            type="button"
             disabled={isOverDisabled}
             onClick={() => executeManualOrder('DIGITOVER')}
             style={
@@ -851,7 +910,7 @@ export default function ManualTraderTab() {
                     cursor: 'not-allowed',
                     boxShadow: 'none',
                   }
-                : signal.isReady && signal.recommendedSide === 'OVER'
+                : canFireArmedSignal && signal.recommendedSide === 'OVER'
                 ? {
                     outline: '2px solid #34d399',
                     boxShadow: '0 0 22px rgba(16, 185, 129, 0.65)',
@@ -861,11 +920,12 @@ export default function ManualTraderTab() {
             className="manual-trader-btn manual-trader-btn--over"
           >
             <span className="manual-trader-btn-label">Purchase Over ({contractDuration} Ticks)</span>
-            <span className="manual-trader-btn-main">OVER {targetDigit}</span>
+            <span className="manual-trader-btn-main">OVER {displayDigit}</span>
             <span className="manual-trader-btn-payout">Payout: {payouts.over}</span>
           </button>
 
           <button
+            type="button"
             disabled={isUnderDisabled}
             onClick={() => executeManualOrder('DIGITUNDER')}
             style={
@@ -876,7 +936,7 @@ export default function ManualTraderTab() {
                     cursor: 'not-allowed',
                     boxShadow: 'none',
                   }
-                : signal.isReady && signal.recommendedSide === 'UNDER'
+                : canFireArmedSignal && signal.recommendedSide === 'UNDER'
                 ? {
                     outline: '2px solid #fb7185',
                     boxShadow: '0 0 22px rgba(244, 63, 94, 0.65)',
@@ -886,7 +946,7 @@ export default function ManualTraderTab() {
             className="manual-trader-btn manual-trader-btn--under"
           >
             <span className="manual-trader-btn-label">Purchase Under ({contractDuration} Ticks)</span>
-            <span className="manual-trader-btn-main">UNDER {targetDigit}</span>
+            <span className="manual-trader-btn-main">UNDER {displayDigit}</span>
             <span className="manual-trader-btn-payout">Payout: {payouts.under}</span>
           </button>
         </div>
