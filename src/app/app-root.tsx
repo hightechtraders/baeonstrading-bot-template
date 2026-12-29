@@ -10,15 +10,18 @@ import { useStore } from '@/hooks/useStore';
 import { TradingPreloader } from '@/components/trading-preloader/TradingPreloader';
 import { LandingPage } from '@/components/LandingPage';
 import './app-root.scss';
- 
+
+const PRELOADER_MIN_TIME_MS = 7000;
+const PRELOADER_FADE_BUFFER_MS = 800;
+
 const AppContent = lazy(() => import('./app-content'));
 
 const AppRootLoader = ({ onLoadingComplete }: { onLoadingComplete?: () => void }) => {
     return (
-        <TradingPreloader 
-            appName="TraderScore" 
-            subtitle="TraderScore Trading Workspace" 
-            minLoadingTime={7000}
+        <TradingPreloader
+            appName="TraderScore"
+            subtitle="TraderScore Trading Workspace"
+            minLoadingTime={PRELOADER_MIN_TIME_MS}
             onLoadingComplete={onLoadingComplete}
         />
     );
@@ -52,6 +55,7 @@ const AppRoot = () => {
     }
 
     const api_base_initialized = useRef(false);
+    const preloader_started_at = useRef<number>(performance.now());
     const [is_api_initialized, setIsApiInitialized] = useState(false);
 
     // Track whether the initial 7-second preloader phase has finished for unauthenticated users
@@ -70,7 +74,7 @@ const AppRoot = () => {
 
         const hasAccountParam = combinedParams.has('account') || combinedParams.has('acct') || combinedParams.has('acct1');
         let foundToken = false;
-        
+
         for (const [key, value] of combinedParams.entries()) {
             if ((key.includes('token') || key.startsWith('acct')) && value && value.length > 5) {
                 localStorage.setItem(key, value);
@@ -84,7 +88,11 @@ const AppRoot = () => {
             }
         }
 
-        const hasUrlTokens = foundToken || searchString.includes('token') || hashString.includes('token') || searchString.includes('acct');
+        const hasUrlTokens =
+            foundToken ||
+            searchString.includes('token') ||
+            hashString.includes('token') ||
+            searchString.includes('acct');
 
         // Only authenticate if tokens are explicitly present in the URL right now (meaning an OAuth callback just happened)
         // OR if an active login session flag was set during this exact browsing session.
@@ -98,17 +106,31 @@ const AppRoot = () => {
         return activeSessionFlag && !!localStorage.getItem('authToken');
     });
 
-    // Safety fallback timers (7000ms bar + 800ms pause/fade = 7800ms) in case onLoadingComplete is bypassed
+    const completePreloaderAfterMinTime = (markDone: () => void) => {
+        const elapsed = performance.now() - preloader_started_at.current;
+        const remaining = Math.max(0, PRELOADER_MIN_TIME_MS + PRELOADER_FADE_BUFFER_MS - elapsed);
+
+        if (remaining === 0) {
+            markDone();
+        } else {
+            window.setTimeout(markDone, remaining);
+        }
+    };
+
+    // Anchored safety fallback timers (7000ms bar + 800ms pause/fade = 7800ms from mount)
     useEffect(() => {
+        const totalDuration = PRELOADER_MIN_TIME_MS + PRELOADER_FADE_BUFFER_MS;
+        const remaining = Math.max(0, totalDuration - (performance.now() - preloader_started_at.current));
+
         if (!isAuthenticated) {
             const timer = setTimeout(() => {
                 setIsPreloaded(true);
-            }, 7800);
+            }, remaining);
             return () => clearTimeout(timer);
         } else {
             const timer = setTimeout(() => {
                 setIsWorkspacePreloaded(true);
-            }, 7800);
+            }, remaining);
             return () => clearTimeout(timer);
         }
     }, [isAuthenticated]);
@@ -163,13 +185,13 @@ const AppRoot = () => {
     // Twin-button handler for Login: Sets active session flag before redirecting to Deriv OAuth
     const handleLogin = () => {
         sessionStorage.setItem('active_workspace_session', 'true');
-        
+
         const originalLoginBtn = document.querySelector('.auth-actions button, .btn-login, [class*="login"]') as HTMLButtonElement;
-        
+
         if (originalLoginBtn) {
             originalLoginBtn.click();
         } else {
-            const appId = '1089'; 
+            const appId = '1089';
             const redirectUrl = encodeURIComponent(window.location.origin + window.location.pathname);
             window.location.href = `https://oauth.deriv.com/oauth2/authorize?app_id=${appId}&brand=deriv&l=EN&redirect_uri=${redirectUrl}`;
         }
@@ -178,7 +200,7 @@ const AppRoot = () => {
     // Twin-button handler for Signup
     const handleSignup = () => {
         const originalSignupBtn = document.querySelector('.signup-btn, [class*="signup"], [class*="register"]') as HTMLButtonElement;
-        
+
         if (originalSignupBtn) {
             originalSignupBtn.click();
         } else {
@@ -189,38 +211,61 @@ const AppRoot = () => {
     // RENDER GUARDS
     const searchString = typeof window !== 'undefined' ? window.location.search : '';
     const hashString = typeof window !== 'undefined' ? window.location.hash : '';
-    const hasTokensInUrl = searchString.includes('token') || searchString.includes('acct') || hashString.includes('token') || hashString.includes('acct');
+    const hasTokensInUrl =
+        searchString.includes('token') ||
+        searchString.includes('acct') ||
+        hashString.includes('token') ||
+        hashString.includes('acct');
 
     // Intercept incoming OAuth return flows to prevent landing page flash
     if (hasTokensInUrl) {
         if (!store || !is_api_initialized || !isWorkspacePreloaded) {
-            return <AppRootLoader onLoadingComplete={() => setIsWorkspacePreloaded(true)} />;
-        }
-    }
-
-    // If genuinely not authenticated: play 7s preloader first, then render LandingPage
-    if (!isAuthenticated) {
-        if (!isPreloaded) {
             return (
-                <TradingPreloader 
-                    appName="TraderScore" 
-                    subtitle="TraderScore Trading Workspace" 
-                    minLoadingTime={7000}
-                    onLoadingComplete={() => setIsPreloaded(true)}
+                <AppRootLoader
+                    onLoadingComplete={() => completePreloaderAfterMinTime(() => setIsWorkspacePreloaded(true))}
                 />
             );
         }
+    }
 
+    // If genuinely not authenticated: keep LandingPage mounted underneath while TradingPreloader plays above it
+    if (!isAuthenticated) {
         return (
-            <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', zIndex: 99999, backgroundColor: '#0b0e14', overflowY: 'auto' }}>
-                <LandingPage onLogin={handleLogin} onSignup={handleSignup} />
-            </div>
+            <>
+                <div
+                    style={{
+                        position: 'fixed',
+                        top: 0,
+                        left: 0,
+                        width: '100vw',
+                        height: '100vh',
+                        zIndex: 99998,
+                        backgroundColor: '#0b0e14',
+                        overflowY: 'auto',
+                    }}
+                >
+                    <LandingPage onLogin={handleLogin} onSignup={handleSignup} />
+                </div>
+
+                {!isPreloaded && (
+                    <TradingPreloader
+                        appName="TraderScore"
+                        subtitle="TraderScore Trading Workspace"
+                        minLoadingTime={PRELOADER_MIN_TIME_MS}
+                        onLoadingComplete={() => completePreloaderAfterMinTime(() => setIsPreloaded(true))}
+                    />
+                )}
+            </>
         );
     }
 
     // If authenticated: hold preloader until 7s animation AND workspace store/API are ready
     if (!store || !is_api_initialized || !isWorkspacePreloaded) {
-        return <AppRootLoader onLoadingComplete={() => setIsWorkspacePreloaded(true)} />;
+        return (
+            <AppRootLoader
+                onLoadingComplete={() => completePreloaderAfterMinTime(() => setIsWorkspacePreloaded(true))}
+            />
+        );
     }
 
     return (
