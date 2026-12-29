@@ -247,7 +247,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onLogin, onSignup }) =
 
             {/* Footer */}
             <footer className="landing-footer">
-                <p>&copy; {new Date().getFullYear()} <strong>TraderScore.pro</strong> · Built by Traderscore Team for Deriv API</p>
+                <p>&copy; {new Date().getFullYear()} <strong>TraderScore.pro</strong> · Built by TraderScore Team for Deriv API</p>
             </footer>
         </div>
     );
