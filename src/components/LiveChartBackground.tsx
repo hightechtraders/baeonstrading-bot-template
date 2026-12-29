@@ -4,6 +4,16 @@
 import { useEffect, useRef } from 'react';
 import './LiveChartBackground.scss';
 
+interface SignalNode {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    radius: number;
+    isEmerald: boolean;
+    digit: string;
+}
+
 export const LiveChartBackground = () => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -23,73 +33,93 @@ export const LiveChartBackground = () => {
         updateSize();
         window.addEventListener('resize', updateSize);
 
-        // Pre-generate a robust pool of persistent candles
-        let candles: { open: number; high: number; low: number; close: number }[] = [];
-        let basePrice = 100.0;
-        const totalPool = 120;
+        // Lean node count for smooth 60fps performance on mobile & desktop
+        const isMobile = canvas.width < 768;
+        const nodeCount = isMobile ? 28 : 52;
+        const maxDistance = isMobile ? 115 : 160;
 
-        for (let i = 0; i < totalPool; i++) {
-            const variance = (Math.random() - 0.47) * 14.0;
-            const open = basePrice;
-            const close = open + variance;
-            const high = Math.max(open, close) + Math.random() * 7.0;
-            const low = Math.min(open, close) - Math.random() * 7.0;
-            candles.push({ open, high, low, close });
-            basePrice = close;
-        }
+        const nodes: SignalNode[] = Array.from({ length: nodeCount }, (_, idx) => ({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            vx: (Math.random() - 0.5) * 0.42,
+            vy: (Math.random() - 0.5) * 0.42,
+            radius: Math.random() * 1.6 + 1.2,
+            isEmerald: idx % 3 !== 0, // 2/3 Emerald (#10b981), 1/3 Cyan (#22d3ee)
+            digit: Math.floor(Math.random() * 10).toString(),
+        }));
 
-        const allPrices = candles.flatMap(c => [c.high, c.low]);
-        const fixedMinY = Math.min(...allPrices) - 4;
-        const fixedMaxY = Math.max(...allPrices) + 4;
-        const range = fixedMaxY - fixedMinY || 1;
-
-        let totalOffset = 0;
+        let tickCounter = 0;
 
         const render = () => {
             if (!canvas || !ctx) return;
 
-            // Reduced horizontal scrolling speed by 30% (from 0.6 down to 0.42)
-            totalOffset += 0.42;
-
+            tickCounter++;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-            const candleWidth = Math.round(canvas.width / 30);
-            const startIndex = Math.floor(totalOffset / candleWidth);
+            // Subtle ambient emerald/cyan core glow
+            const gradient = ctx.createRadialGradient(
+                canvas.width * 0.5,
+                canvas.height * 0.35,
+                10,
+                canvas.width * 0.5,
+                canvas.height * 0.35,
+                Math.max(canvas.width, canvas.height) * 0.65
+            );
+            gradient.addColorStop(0, 'rgba(16, 185, 129, 0.05)');
+            gradient.addColorStop(0.5, 'rgba(6, 182, 212, 0.025)');
+            gradient.addColorStop(1, 'rgba(3, 7, 18, 0)');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-            for (let i = 0; i < 45; i++) {
-                const poolIndex = (startIndex + i) % candles.length;
-                const c = candles[poolIndex];
+            for (let i = 0; i < nodes.length; i++) {
+                const n = nodes[i];
+                n.x += n.vx;
+                n.y += n.vy;
 
-                const x = Math.round((i * candleWidth) - (totalOffset % canvas.width));
+                if (n.x < 0 || n.x > canvas.width) n.vx *= -1;
+                if (n.y < 0 || n.y > canvas.height) n.vy *= -1;
 
-                if (x < -candleWidth * 2 || x > canvas.width + candleWidth * 2) continue;
+                // Periodically update digit ticks like a live market scanner
+                if (tickCounter % 85 === 0 && Math.random() > 0.6) {
+                    n.digit = Math.floor(Math.random() * 10).toString();
+                }
 
-                const isGreen = c.close >= c.open;
-                
-                // Further greyed out / dimmed opacities so the background chart sits quietly behind the text
-                ctx.strokeStyle = isGreen ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)';
-                ctx.fillStyle = isGreen ? 'rgba(16, 185, 129, 0.035)' : 'rgba(239, 68, 68, 0.035)';
-                ctx.lineWidth = 1.5;
+                // Draw synaptic mesh connections
+                for (let j = i + 1; j < nodes.length; j++) {
+                    const m = nodes[j];
+                    const dx = n.x - m.x;
+                    const dy = n.y - m.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
 
-                const normalizeY = (val: number) => 
-                    canvas.height * 0.8 - ((val - fixedMinY) / range) * (canvas.height * 0.6);
+                    if (dist < maxDistance) {
+                        const alpha = (1 - dist / maxDistance) * 0.2;
+                        ctx.beginPath();
+                        ctx.moveTo(n.x, n.y);
+                        ctx.lineTo(m.x, m.y);
+                        ctx.strokeStyle = n.isEmerald
+                            ? `rgba(16, 185, 129, ${alpha})`
+                            : `rgba(34, 211, 238, ${alpha})`;
+                        ctx.lineWidth = 0.9;
+                        ctx.stroke();
+                    }
+                }
 
-                const yHigh = Math.round(normalizeY(c.high));
-                const yLow = Math.round(normalizeY(c.low));
-                const yOpen = Math.round(normalizeY(c.open));
-                const yClose = Math.round(normalizeY(c.close));
-
-                // Draw Wick
+                // Draw node point
                 ctx.beginPath();
-                ctx.moveTo(x + Math.floor(candleWidth / 2), yHigh);
-                ctx.lineTo(x + Math.floor(candleWidth / 2), yLow);
-                ctx.stroke();
+                ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
+                ctx.fillStyle = n.isEmerald
+                    ? 'rgba(16, 185, 129, 0.42)'
+                    : 'rgba(34, 211, 238, 0.42)';
+                ctx.fill();
 
-                // Draw Candle Body
-                const bodyY = Math.min(yOpen, yClose);
-                const bodyHeight = Math.max(Math.abs(yOpen - yClose), 16);
-                ctx.fillRect(x + 4, bodyY, candleWidth - 8, bodyHeight);
-                ctx.strokeRect(x + 4, bodyY, candleWidth - 8, bodyHeight);
+                // Draw faint digit telemetry on every 4th node
+                if (i % 4 === 0) {
+                    ctx.font = '9px monospace';
+                    ctx.fillStyle = n.isEmerald
+                        ? 'rgba(52, 211, 153, 0.22)'
+                        : 'rgba(34, 211, 238, 0.22)';
+                    ctx.fillText(n.digit, n.x + 6, n.y - 4);
+                }
             }
 
             animationFrameId = requestAnimationFrame(render);
