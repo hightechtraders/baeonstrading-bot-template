@@ -1526,35 +1526,18 @@ const AppWrapper = observer(() => {
                                 <div className='free-bots-container'>
                                     <div className='free-bots-toolbar'>
                                         <div className='free-bots-toolbar__meta'>
-                                            <span className='free-bots-toolbar__kicker'>AUTOMATED ALGO REGISTRY</span>
+                                            <span className='free-bots-toolbar__kicker'>FREE ALGO BOTS</span>
                                             <span className='free-bots-toolbar__count'>
-                                                {working_strategies.filter(b => !b.comingSoon).length} Active •{' '}
-                                                {working_strategies.length} Total Strategies
+                                                {working_strategies.filter(b => !b.comingSoon).length} Ready •{' '}
+                                                {working_strategies.length} Total
                                             </span>
                                         </div>
 
-                                        <label
-                                            style={{
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: '10px',
-                                                fontSize: '0.9rem',
-                                                fontWeight: 600,
-                                                color: 'var(--text-prominent)',
-                                            }}
-                                        >
+                                        <label className='free-bots-toolbar__market'>
                                             <span>Market</span>
                                             <select
                                                 value={selected_free_bot_market}
                                                 onChange={e => setSelectedFreeBotMarket(e.target.value)}
-                                                style={{
-                                                    padding: '8px 12px',
-                                                    borderRadius: '8px',
-                                                    background: 'var(--general-section-1)',
-                                                    color: 'var(--text-prominent)',
-                                                    border: '1px solid rgba(0, 168, 107, 0.4)',
-                                                    cursor: 'pointer',
-                                                }}
                                             >
                                                 {VOLATILITY_OPTIONS.map(opt => (
                                                     <option key={opt.value} value={opt.value}>
@@ -1566,82 +1549,63 @@ const AppWrapper = observer(() => {
                                     </div>
 
                                     {is_card_visible ? (
-                                        <div className='trj-bots-ledger' role='list'>
+                                        <div className='free-bots-grid'>
                                             {working_strategies.map((bot, index) => {
                                                 const isComingSoon = Boolean(bot.comingSoon);
                                                 const isSelected = !isComingSoon && active_free_bot_id === bot.id;
-                                                const winRateNum = Math.max(
-                                                    0,
-                                                    Math.min(100, parseFloat(bot.confidence) || 0)
-                                                );
 
                                                 return (
-                                                    <article
-                                                        role='listitem'
-                                                        className={classNames('trj-bot-row', {
-                                                            'trj-bot-row--active': isSelected,
-                                                            'trj-bot-row--coming-soon': isComingSoon,
+                                                    <div
+                                                        className={classNames('free-bots-card', {
+                                                            'free-bots-card--active': isSelected,
+                                                            'free-bots-card--coming-soon': isComingSoon,
                                                         })}
                                                         key={bot.id}
                                                     >
-                                                        <div className='trj-bot-row__index'>
-                                                            <span>{String(index + 1).padStart(2, '0')}</span>
+                                                        <div className='free-bots-header'>
+                                                            <span className='strategy-tag'>BOT #{index + 1}</span>
+                                                            <span className='confidence-badge'>
+                                                                {isComingSoon ? 'Coming Soon' : `${bot.confidence} Win`}
+                                                            </span>
                                                         </div>
 
-                                                        <div className='trj-bot-row__main'>
-                                                            <div className='trj-bot-row__eyebrow'>
-                                                                <span className='trj-bot-row__market'>
-                                                                    {selected_free_bot_market}
-                                                                </span>
-                                                                <span className='trj-bot-row__contract'>
-                                                                    {bot.contractType}
-                                                                </span>
+                                                        <div className='free-bots-body'>
+                                                            <h4 className='strategy-title'>{bot.strategyName}</h4>
+                                                            <div className='strategy-details'>
+                                                                <span className='market-name'>{selected_free_bot_market}</span>
+                                                                <span className='dot-separator'>•</span>
+                                                                <span>{bot.contractType}</span>
                                                                 {bot.barrierLabel && (
-                                                                    <span className='trj-bot-row__spec-chip'>
-                                                                        {bot.barrierLabel}
-                                                                    </span>
+                                                                    <>
+                                                                        <span className='dot-separator'>•</span>
+                                                                        <span>{bot.barrierLabel}</span>
+                                                                    </>
                                                                 )}
                                                                 {bot.durationLabel && (
-                                                                    <span className='trj-bot-row__spec-chip'>
-                                                                        {bot.durationLabel}
-                                                                    </span>
+                                                                    <>
+                                                                        <span className='dot-separator'>•</span>
+                                                                        <span>{bot.durationLabel}</span>
+                                                                    </>
                                                                 )}
                                                             </div>
-
-                                                            <h4 className='trj-bot-row__title'>{bot.strategyName}</h4>
                                                         </div>
 
-                                                        <div className='trj-bot-row__telemetry'>
-                                                            <div className='trj-bot-row__rate-head'>
-                                                                <span>{isComingSoon ? 'QUEUED' : 'WIN RATE'}</span>
-                                                                <strong>{isComingSoon ? 'SOON' : bot.confidence}</strong>
-                                                            </div>
-                                                            <div className='trj-bot-row__meter' aria-hidden='true'>
-                                                                <div
-                                                                    className='trj-bot-row__meter-fill'
-                                                                    style={{ width: isComingSoon ? '0%' : `${winRateNum}%` }}
-                                                                />
-                                                            </div>
-                                                        </div>
-
-                                                        <div className='trj-bot-row__action'>
-                                                            <button
-                                                                type='button'
-                                                                disabled={isComingSoon}
-                                                                onClick={() => handleRunFreeBot(bot)}
-                                                                className={classNames('trj-bot-row__btn', {
-                                                                    'trj-bot-row__btn--active': isSelected,
-                                                                    'trj-bot-row__btn--disabled': isComingSoon,
-                                                                })}
-                                                            >
-                                                                {isComingSoon
-                                                                    ? 'Coming Soon'
-                                                                    : isSelected
-                                                                      ? 'Loaded'
-                                                                      : 'Load Bot'}
-                                                            </button>
-                                                        </div>
-                                                    </article>
+                                                        <button
+                                                            type='button'
+                                                            disabled={isComingSoon}
+                                                            onClick={() => handleRunFreeBot(bot)}
+                                                            className={classNames('free-bots-btn', {
+                                                                'free-bots-btn--active': isSelected,
+                                                                'free-bots-btn--disabled': isComingSoon,
+                                                            })}
+                                                        >
+                                                            {isComingSoon
+                                                                ? 'Coming Soon'
+                                                                : isSelected
+                                                                  ? 'Loaded in Builder'
+                                                                  : 'Load Strategy'}
+                                                        </button>
+                                                    </div>
                                                 );
                                             })}
                                         </div>
@@ -1796,45 +1760,32 @@ const AppWrapper = observer(() => {
                                                         <div
                                                             className='free-bots-card'
                                                             key={trader.id}
-                                                            style={{
-                                                                background: 'var(--general-section-1)',
-                                                                border: '1.5px solid rgba(0, 168, 107, 0.4)',
-                                                                borderRadius: '0.75rem',
-                                                                padding: '1.1rem 1.3rem',
-                                                                display: 'flex',
-                                                                flexDirection: 'column',
-                                                                justifyContent: 'space-between',
-                                                                gap: '0.6rem',
-                                                                boxSizing: 'border-box',
-                                                                maxHeight: '399px',
-                                                                overflow: 'hidden'
-                                                            }}
                                                         >
-                                                            <div className='free-bots-header' style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem' }}>
-                                                                <span className='strategy-tag' style={{ fontSize: '0.75rem', fontWeight: 800 }}>MASTER #{index + 1}</span>
-                                                                <span className='confidence-badge' style={{ background: trader.risk === 'Low' ? 'rgba(76, 175, 80, 0.18)' : trader.risk === 'Medium' ? 'rgba(33, 150, 243, 0.18)' : 'rgba(255, 152, 0, 0.18)', color: trader.risk === 'Low' ? '#4caf50' : trader.risk === 'Medium' ? '#2196f3' : '#ff9800', fontSize: '0.75rem', fontWeight: 700, padding: '0.2rem 0.6rem', borderRadius: '6px' }}>
+                                                            <div className='free-bots-header'>
+                                                                <span className='strategy-tag'>MASTER #{index + 1}</span>
+                                                                <span className='confidence-badge'>
                                                                     {trader.risk} Risk
                                                                 </span>
                                                             </div>
 
-                                                            <div className='free-bots-body' style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                                                                <h4 className='strategy-title' style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-prominent)', margin: 0, lineHeight: 1.2 }}>{trader.name}</h4>
-                                                                <p className='strategy-description' style={{ fontSize: '0.8rem', color: 'var(--text-prominent)', opacity: 0.9, fontWeight: 500, margin: 0 }}>
+                                                            <div className='free-bots-body'>
+                                                                <h4 className='strategy-title'>{trader.name}</h4>
+                                                                <p className='strategy-description' style={{ fontSize: '0.85rem', color: 'var(--text-prominent)', opacity: 0.9, fontWeight: 500, margin: 0 }}>
                                                                     Created by <strong style={{ color: '#00a86b' }}>{trader.creator}</strong> • {trader.copiersCount} copiers
                                                                 </p>
 
                                                                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '6px' }}>
                                                                     <div style={{ background: 'rgba(0, 168, 107, 0.08)', border: '1px solid rgba(0, 168, 107, 0.25)', padding: '6px 10px', borderRadius: '6px', textAlign: 'center' }}>
                                                                         <span style={{ display: 'block', fontSize: '0.65rem', color: 'var(--text-general)', fontWeight: 600, textTransform: 'uppercase' }}>Win Rate</span>
-                                                                        <span style={{ fontSize: '0.9rem', fontWeight: 800, color: 'var(--text-prominent)' }}>{trader.winRate}</span>
+                                                                        <span style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-prominent)' }}>{trader.winRate}</span>
                                                                     </div>
                                                                     <div style={{ background: 'rgba(76, 175, 80, 0.1)', border: '1px solid rgba(76, 175, 80, 0.3)', padding: '6px 10px', borderRadius: '6px', textAlign: 'center' }}>
                                                                         <span style={{ display: 'block', fontSize: '0.65rem', color: 'var(--text-general)', fontWeight: 600, textTransform: 'uppercase' }}>30D ROI</span>
-                                                                        <span style={{ fontSize: '0.9rem', fontWeight: 800, color: '#4caf50' }}>{trader.roi30d}</span>
+                                                                        <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#4caf50' }}>{trader.roi30d}</span>
                                                                     </div>
                                                                 </div>
 
-                                                                <div style={{ marginTop: '4px', fontSize: '0.8rem', color: 'var(--text-less-prominent)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                                <div style={{ marginTop: '4px', fontSize: '0.85rem', color: 'var(--text-less-prominent)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                                                     <span>Primary Asset:</span>
                                                                     <strong style={{ color: 'var(--text-prominent)' }}>{trader.asset}</strong>
                                                                 </div>
@@ -1844,21 +1795,6 @@ const AppWrapper = observer(() => {
                                                                 onClick={() => handleStartCopy(trader)}
                                                                 disabled={is_copying_busy}
                                                                 className='free-bots-btn'
-                                                                style={{
-                                                                    marginTop: '0.6rem',
-                                                                    background: '#00a86b',
-                                                                    color: '#fff',
-                                                                    border: 'none',
-                                                                    fontWeight: 800,
-                                                                    padding: '0.7rem',
-                                                                    borderRadius: '0.4rem',
-                                                                    cursor: is_copying_busy ? 'not-allowed' : 'pointer',
-                                                                    opacity: is_copying_busy ? 0.7 : 1,
-                                                                    fontSize: '0.85rem',
-                                                                    transition: 'all 0.2s ease',
-                                                                    width: '100%',
-                                                                    height: '2.2rem'
-                                                                }}
                                                             >
                                                                 {is_copying_busy ? 'Connecting...' : 'Copy Strategy Now'}
                                                             </button>
