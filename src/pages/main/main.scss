@@ -191,14 +191,14 @@
                     &::after {
                         content: '';
                         display: block;
-                        height: 12rem;
+                        height: 3rem;
                         flex-shrink: 0;
                     }
                 }
 
                 @include mobile-or-tablet-screen {
                     width: 100%;
-                    padding-bottom: calc(2rem + env(safe-area-inset-bottom));
+                    padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
 
                     &--no-result {
                         @include flex-center;
