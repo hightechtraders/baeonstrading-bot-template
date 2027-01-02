@@ -10,10 +10,19 @@ export interface BreakerModalOptions {
   triggerLabel?: string;
   postRecoveryFloor?: number;
   reachedLockFloor?: boolean;
+  /** Bypass the cooldown guard (e.g., manual test trigger) */
+  force?: boolean;
 }
 
 export class AudioAlerts {
   private static audioContext: AudioContext | null = null;
+  private static lastChimeAt: number = 0;
+  private static lastChimeStyle: string = '';
+  private static readonly CHIME_COOLDOWN_MS: number = 220;
+
+  private static lastModalSignature: string = '';
+  private static lastModalShownAt: number = 0;
+  private static readonly MODAL_COOLDOWN_MS: number = 1500;
 
   private static getAudioContext(): AudioContext | null {
     try {
@@ -36,8 +45,20 @@ export class AudioAlerts {
     }
   }
 
+  public static resetModalGuard(): void {
+    this.lastModalSignature = '';
+    this.lastModalShownAt = 0;
+  }
+
   public static playChime(style: 'SUCCESS_RISE' | 'ALERT_ECHO' | 'STRONG_SIGNAL_LOCK'): void {
     try {
+      const nowMs = Date.now();
+      if (this.lastChimeStyle === style && nowMs - this.lastChimeAt < this.CHIME_COOLDOWN_MS) {
+        return;
+      }
+      this.lastChimeAt = nowMs;
+      this.lastChimeStyle = style;
+
       const ctx = this.getAudioContext();
       if (!ctx) return;
 
@@ -86,17 +107,34 @@ export class AudioAlerts {
     activeRunsCount: number | string,
     options?: BreakerModalOptions
   ): void {
-    const existingModal = document.getElementById('traderscore-circuit-breaker-modal');
-    if (existingModal) existingModal.remove();
-
     const isProfit = type === 'PROFIT';
-    // Auto-detect post-recovery early exit when profit stops below the full takeProfit limit
     const inferredPostRecovery =
       isProfit && !options?.reason && balance > 0 && limit > 0 && balance + 0.005 < limit;
 
     const resolvedReason: BreakerTriggerReason = !isProfit
       ? 'STOP_LOSS'
       : options?.reason ?? (inferredPostRecovery ? 'POST_RECOVERY_LOCK' : 'TARGET_PROFIT');
+
+    const signature = `${type}:${resolvedReason}:${String(activeRunsCount)}:${balance.toFixed(2)}`;
+    const nowMs = Date.now();
+
+    if (!options?.force) {
+      const existingModal = document.getElementById('traderscore-circuit-breaker-modal');
+      const isDismissing = existingModal?.getAttribute('data-dismissing') === 'true';
+
+      if (
+        (existingModal && !isDismissing && existingModal.getAttribute('data-signature') === signature) ||
+        (this.lastModalSignature === signature && nowMs - this.lastModalShownAt < this.MODAL_COOLDOWN_MS)
+      ) {
+        return;
+      }
+    }
+
+    this.lastModalSignature = signature;
+    this.lastModalShownAt = nowMs;
+
+    const existingModal = document.getElementById('traderscore-circuit-breaker-modal');
+    if (existingModal) existingModal.remove();
 
     const isPostRecovery = resolvedReason === 'POST_RECOVERY_LOCK';
     const dynamicFloor = options?.postRecoveryFloor;
@@ -139,6 +177,8 @@ export class AudioAlerts {
 
     const backdrop = document.createElement('div');
     backdrop.id = 'traderscore-circuit-breaker-modal';
+    backdrop.setAttribute('data-signature', signature);
+    backdrop.setAttribute('data-dismissing', 'false');
     Object.assign(backdrop.style, {
       position: 'fixed',
       top: '0',
@@ -216,6 +256,7 @@ export class AudioAlerts {
     }, 10);
 
     const dismissModal = () => {
+      backdrop.setAttribute('data-dismissing', 'true');
       backdrop.style.opacity = '0';
       card.style.transform = 'scale(0.9)';
       setTimeout(() => {
