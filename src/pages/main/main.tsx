@@ -1140,6 +1140,8 @@ const AppWrapper = observer(() => {
     } | null>(null);
     const has_cleared_initial_workspace = React.useRef<boolean>(false);
     const free_bot_alert_fired = React.useRef<boolean>(false);
+    const run_session_id = React.useRef<number>(0);
+    const stop_alert_timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const prev_bot_runs = React.useRef<number>(0);
     const prev_bot_running = React.useRef<boolean>(false);
 
@@ -1148,6 +1150,15 @@ const AppWrapper = observer(() => {
         setActiveTour?.('');
         setTourDialogVisibility?.(false);
     }, [active_tab, setActiveTour, setTourDialogVisibility]);
+
+    useEffect(() => {
+        return () => {
+            if (stop_alert_timer.current) {
+                clearTimeout(stop_alert_timer.current);
+                stop_alert_timer.current = null;
+            }
+        };
+    }, []);
 
     const parseXmlToDom = React.useCallback((xmlString: string, BlocklyInstance: any): Element | null => {
         if (!xmlString) return null;
@@ -1251,6 +1262,10 @@ const AppWrapper = observer(() => {
         );
 
         if (!hasSniperLoaded) {
+            if (stop_alert_timer.current) {
+                clearTimeout(stop_alert_timer.current);
+                stop_alert_timer.current = null;
+            }
             free_bot_alert_fired.current = false;
             prev_bot_runs.current = 0;
             prev_bot_running.current = is_bot_running;
@@ -1261,7 +1276,14 @@ const AppWrapper = observer(() => {
         const justStopped = prev_bot_running.current && !is_bot_running;
         prev_bot_running.current = is_bot_running;
 
-        if (justStarted || current_bot_runs === 0) {
+        if (justStarted) {
+            run_session_id.current += 1;
+            if (stop_alert_timer.current) {
+                clearTimeout(stop_alert_timer.current);
+                stop_alert_timer.current = null;
+            }
+            free_bot_alert_fired.current = false;
+        } else if (current_bot_runs === 0 && !is_bot_running) {
             free_bot_alert_fired.current = false;
         }
         prev_bot_runs.current = current_bot_runs;
@@ -1272,6 +1294,10 @@ const AppWrapper = observer(() => {
         if (free_bot_alert_fired.current || current_bot_runs === 0) return;
 
         if (current_bot_profit >= takeProfitTarget) {
+            if (stop_alert_timer.current) {
+                clearTimeout(stop_alert_timer.current);
+                stop_alert_timer.current = null;
+            }
             free_bot_alert_fired.current = true;
             if (is_bot_running) stopBot?.();
             AudioAlerts.showModal('PROFIT', current_bot_profit, takeProfitTarget, current_bot_runs, {
@@ -1281,6 +1307,10 @@ const AppWrapper = observer(() => {
         }
 
         if (current_bot_profit <= -stopLossLimit) {
+            if (stop_alert_timer.current) {
+                clearTimeout(stop_alert_timer.current);
+                stop_alert_timer.current = null;
+            }
             free_bot_alert_fired.current = true;
             if (is_bot_running) stopBot?.();
             AudioAlerts.showModal('LOSS', current_bot_profit, stopLossLimit, current_bot_runs, {
@@ -1290,8 +1320,21 @@ const AppWrapper = observer(() => {
         }
 
         if (justStopped) {
-            const timer = setTimeout(() => {
-                if (free_bot_alert_fired.current) return;
+            const sessionId = run_session_id.current;
+            if (stop_alert_timer.current) {
+                clearTimeout(stop_alert_timer.current);
+            }
+            stop_alert_timer.current = setTimeout(() => {
+                stop_alert_timer.current = null;
+                if (run_session_id.current !== sessionId || free_bot_alert_fired.current) return;
+
+                const stillRunning = Boolean(
+                    (run_panel as any)?.is_running ||
+                    (run_panel as any)?.is_stop_button_visible ||
+                    document.getElementById('db-animation__stop-button') !== null
+                );
+                if (stillRunning) return;
+
                 const latestStats = (transactions as any)?.statistics || {};
                 const txList = (transactions as any)?.transactions || [];
                 const finalProfit = Number(
@@ -1327,10 +1370,8 @@ const AppWrapper = observer(() => {
                     });
                 }
             }, 350);
-
-            return () => clearTimeout(timer);
         }
-    }, [active_free_bot_id, is_bot_running, current_bot_profit, current_bot_runs, stopBot, transactions, summary_card]);
+    }, [active_free_bot_id, is_bot_running, current_bot_profit, current_bot_runs, run_panel, stopBot, transactions, summary_card]);
 
     const [working_strategies] = useState<TFreeBotStrategy[]>([
         {
@@ -1913,6 +1954,11 @@ const AppWrapper = observer(() => {
         if (bot.comingSoon) return;
 
         const targetSymbol = selected_free_bot_market || 'R_10';
+        if (stop_alert_timer.current) {
+            clearTimeout(stop_alert_timer.current);
+            stop_alert_timer.current = null;
+        }
+        run_session_id.current += 1;
         free_bot_alert_fired.current = false;
         prev_bot_runs.current = 0;
 
