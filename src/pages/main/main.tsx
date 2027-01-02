@@ -152,7 +152,7 @@ const wrapDbotStrategyXml = ({
     <variable id="var_totalProfit">totalProfit</variable>
     <variable id="var_negativeDeficit">negativeDeficit</variable>
     <variable id="var_recoveryRunsLeft">recoveryRunsLeft</variable>
-    <variable id="var_predictionDigit">predictionDigit</variable>
+    ${hasPrediction ? '<variable id="var_predictionDigit">predictionDigit</variable>' : ''}
     <variable id="var_winStreak">winStreak</variable>
     <variable id="var_maxWinStreak">maxWinStreak</variable>
     <variable id="var_wasInRecovery">wasInRecovery</variable>
@@ -229,10 +229,14 @@ const wrapDbotStrategyXml = ({
                                         <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
                                         <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
                                         <next>
-                                          <block type="variables_set" id="init_pred_digit">
+                                          ${
+                                              hasPrediction
+                                                  ? `<block type="variables_set" id="init_pred_digit">
                                             <field name="VAR" id="var_predictionDigit">predictionDigit</field>
                                             <value name="VALUE"><shadow type="math_number"><field name="NUM">${safePrediction}</field></shadow></value>
-                                            <next>
+                                            <next>`
+                                                  : ''
+                                          }
                                               <block type="variables_set" id="init_win_streak">
                                                 <field name="VAR" id="var_winStreak">winStreak</field>
                                                 <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
@@ -250,8 +254,12 @@ const wrapDbotStrategyXml = ({
                                                   </block>
                                                 </next>
                                               </block>
-                                            </next>
-                                          </block>
+                                          ${
+                                              hasPrediction
+                                                  ? `</next>
+                                          </block>`
+                                                  : ''
+                                          }
                                         </next>
                                       </block>
                                     </next>
@@ -694,7 +702,7 @@ const buildFreeBotXml = (strategyId: string, symbol: string, predictionDigit = 1
                   </next>`,
             });
 
-        // BOT 2: Bollinger Band Squeeze (20-tick SMA +/- 2 StdDev Breakout)
+        // BOT 2: Bollinger Band Squeeze (Native DBot `bb` indicator breakout)
         case 'strat_2':
             return wrapDbotStrategyXml({
                 tradeTypeCategory: 'callput',
@@ -704,33 +712,30 @@ const buildFreeBotXml = (strategyId: string, symbol: string, predictionDigit = 1
                 duration: 5,
                 hasPrediction: false,
                 extraVariablesXml: `
-                  <variable id="var_bbMean">bbMean</variable>
-                  <variable id="var_bbStd">bbStd</variable>`,
+                  <variable id="var_bbUpper">bbUpper</variable>
+                  <variable id="var_bbLower">bbLower</variable>`,
                 beforePurchaseXml: `
-                  <block type="variables_set" id="calc_bb_mean">
-                    <field name="VAR" id="var_bbMean">bbMean</field>
+                  <block type="variables_set" id="bb_set_upper">
+                    <field name="VAR" id="var_bbUpper">bbUpper</field>
                     <value name="VALUE">
-                      <block type="sma">
-                        <value name="INPUT"><block type="ticks"></block></value>
+                      <block type="bb" id="bb_calc_upper">
+                        <field name="BBRESULT_LIST">1</field>
+                        <value name="INPUT"><block type="ticks" id="bb_ticks_upper"></block></value>
                         <value name="PERIOD"><shadow type="math_number"><field name="NUM">20</field></shadow></value>
+                        <value name="UPMULTIPLIER"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+                        <value name="DOWNMULTIPLIER"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
                       </block>
                     </value>
                     <next>
-                      <block type="variables_set" id="calc_bb_std">
-                        <field name="VAR" id="var_bbStd">bbStd</field>
+                      <block type="variables_set" id="bb_set_lower">
+                        <field name="VAR" id="var_bbLower">bbLower</field>
                         <value name="VALUE">
-                          <block type="math_on_list">
-                            <mutation op="STD_DEV"></mutation>
-                            <field name="OP">STD_DEV</field>
-                            <value name="LIST">
-                              <block type="lists_getSublist">
-                                <mutation at1="true" at2="false"></mutation>
-                                <field name="WHERE1">FROM_END</field>
-                                <field name="WHERE2">LAST</field>
-                                <value name="LIST"><block type="ticks"></block></value>
-                                <value name="AT1"><shadow type="math_number"><field name="NUM">20</field></shadow></value>
-                              </block>
-                            </value>
+                          <block type="bb" id="bb_calc_lower">
+                            <field name="BBRESULT_LIST">2</field>
+                            <value name="INPUT"><block type="ticks" id="bb_ticks_lower"></block></value>
+                            <value name="PERIOD"><shadow type="math_number"><field name="NUM">20</field></shadow></value>
+                            <value name="UPMULTIPLIER"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+                            <value name="DOWNMULTIPLIER"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
                           </block>
                         </value>
                         <next>
@@ -739,20 +744,8 @@ const buildFreeBotXml = (strategyId: string, symbol: string, predictionDigit = 1
                             <value name="IF0">
                               <block type="logic_compare">
                                 <field name="OP">GT</field>
-                                <value name="A"><block type="tick"></block></value>
-                                <value name="B">
-                                  <block type="math_arithmetic">
-                                    <field name="OP">ADD</field>
-                                    <value name="A"><block type="variables_get"><field name="VAR" id="var_bbMean">bbMean</field></block></value>
-                                    <value name="B">
-                                      <block type="math_arithmetic">
-                                        <field name="OP">MULTIPLY</field>
-                                        <value name="A"><block type="variables_get"><field name="VAR" id="var_bbStd">bbStd</field></block></value>
-                                        <value name="B"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
-                                      </block>
-                                    </value>
-                                  </block>
-                                </value>
+                                <value name="A"><block type="tick" id="bb_tick_call"></block></value>
+                                <value name="B"><block type="variables_get"><field name="VAR" id="var_bbUpper">bbUpper</field></block></value>
                               </block>
                             </value>
                             <statement name="DO0">
@@ -763,20 +756,8 @@ const buildFreeBotXml = (strategyId: string, symbol: string, predictionDigit = 1
                             <value name="IF1">
                               <block type="logic_compare">
                                 <field name="OP">LT</field>
-                                <value name="A"><block type="tick"></block></value>
-                                <value name="B">
-                                  <block type="math_arithmetic">
-                                    <field name="OP">MINUS</field>
-                                    <value name="A"><block type="variables_get"><field name="VAR" id="var_bbMean">bbMean</field></block></value>
-                                    <value name="B">
-                                      <block type="math_arithmetic">
-                                        <field name="OP">MULTIPLY</field>
-                                        <value name="A"><block type="variables_get"><field name="VAR" id="var_bbStd">bbStd</field></block></value>
-                                        <value name="B"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
-                                      </block>
-                                    </value>
-                                  </block>
-                                </value>
+                                <value name="A"><block type="tick" id="bb_tick_put"></block></value>
+                                <value name="B"><block type="variables_get"><field name="VAR" id="var_bbLower">bbLower</field></block></value>
                               </block>
                             </value>
                             <statement name="DO1">
