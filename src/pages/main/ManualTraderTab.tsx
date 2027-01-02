@@ -19,7 +19,7 @@ type BlueprintOptionId =
   | 'MOMENTUM_RUNS_CONTINUATION'
   | 'RISE_FALL_COPIER';
 
-type ContractExecutionType = 'DIGITOVER' | 'DIGITUNDER' | 'DIGITEVEN' | 'DIGITODD';
+type ContractExecutionType = 'DIGITOVER' | 'DIGITUNDER' | 'DIGITEVEN' | 'DIGITODD' | 'CALL' | 'PUT';
 
 interface BlueprintOption {
   id: BlueprintOptionId;
@@ -252,6 +252,8 @@ export default function ManualTraderTab() {
   );
 
   const isEvenOddMode = activeBlueprint.mode === 'EVEN_ODD';
+  const isDirectionalMode = activeBlueprint.mode === 'DIRECTIONAL';
+  const usesDigitArming = activeBlueprint.mode === 'OVER_UNDER';
 
   const handleArmDigit = useCallback((digit: number) => {
     setTargetDigit(digit);
@@ -434,17 +436,18 @@ export default function ManualTraderTab() {
     armedDigit === targetDigit &&
     (signalDigit === null || signalDigit === undefined || armedDigit === signalDigit);
 
-  const digitNeedsArming =
-    isEvenOddMode
-      ? null
-      : signalDigit !== null && signalDigit !== undefined && armedDigit !== signalDigit
-      ? signalDigit
-      : armedDigit !== targetDigit
-      ? targetDigit
-      : null;
+  const digitNeedsArming = !usesDigitArming
+    ? null
+    : signalDigit !== null && signalDigit !== undefined && armedDigit !== signalDigit
+    ? signalDigit
+    : armedDigit !== targetDigit
+    ? targetDigit
+    : null;
 
   const isMatchedReadySignal = isEvenOddMode
     ? Boolean(paritySignal?.recommendedSide)
+    : isDirectionalMode
+    ? true
     : Boolean(signal.isReady) &&
       Boolean(signal.recommendedSide) &&
       digitNeedsArming === null &&
@@ -454,11 +457,13 @@ export default function ManualTraderTab() {
     !tradeFeedback &&
     (isEvenOddMode
       ? Boolean(paritySignal?.recommendedSide)
+      : isDirectionalMode
+      ? false
       : isMatchedReadySignal &&
         (typeof signal.headline !== 'string' || !signal.headline.includes('Arm Digit')));
 
   const canFireArmedSignal =
-    !isEvenOddMode &&
+    usesDigitArming &&
     isMatchedReadySignal &&
     isStakeValid &&
     !isExecuting &&
@@ -471,9 +476,13 @@ export default function ManualTraderTab() {
     async (direction: ContractExecutionType) => {
       if (inFlightLockRef.current || isExecuting || !isStakeValid || cooldownTicksRemaining > 0) return;
 
-      const isParityContract = direction === 'DIGITEVEN' || direction === 'DIGITODD';
+      const isBarrierlessContract =
+        direction === 'DIGITEVEN' ||
+        direction === 'DIGITODD' ||
+        direction === 'CALL' ||
+        direction === 'PUT';
 
-      if (!isParityContract) {
+      if (!isBarrierlessContract) {
         if (armedDigit === null) {
           showTransientFeedback(`Please arm Digit ${signalDigit ?? targetDigit} before firing.`);
           return;
@@ -495,7 +504,11 @@ export default function ManualTraderTab() {
           ? 'Under'
           : direction === 'DIGITEVEN'
           ? 'Even'
-          : 'Odd';
+          : direction === 'DIGITODD'
+          ? 'Odd'
+          : direction === 'CALL'
+          ? 'Rise'
+          : 'Fall';
       const label = sideTitle.toUpperCase();
 
       const matchedMarket =
@@ -512,7 +525,7 @@ export default function ManualTraderTab() {
       inFlightLockRef.current = true;
       setIsExecuting(true);
       setTradeFeedback(
-        isParityContract
+        isBarrierlessContract
           ? `Pricing ${label} on ${activeMarketCode}...`
           : `Pricing ${label} ${armedDigit} on ${activeMarketCode}...`
       );
@@ -528,7 +541,7 @@ export default function ManualTraderTab() {
           duration_unit: 't',
           underlying_symbol: activeMarketCode,
         };
-        if (!isParityContract) {
+        if (!isBarrierlessContract) {
           proposalPayload.barrier = String(armedDigit);
         }
 
@@ -547,7 +560,7 @@ export default function ManualTraderTab() {
         }
 
         setTradeFeedback(
-          isParityContract
+          isBarrierlessContract
             ? `Executing ${label} on ${activeMarketCode}...`
             : `Executing ${label} ${armedDigit} on ${activeMarketCode}...`
         );
@@ -574,7 +587,7 @@ export default function ManualTraderTab() {
           );
 
           showTransientFeedback(
-            isParityContract
+            isBarrierlessContract
               ? `Trade opened: ${sideTitle} on ${activeMarketName} | Stake: ${stakeAmount.toFixed(2)} ${currency}`
               : `Trade opened: ${sideTitle} ${armedDigit} on ${activeMarketName} | Stake: ${stakeAmount.toFixed(2)} ${currency}`
           );
@@ -626,14 +639,14 @@ export default function ManualTraderTab() {
   const handleSelectBlueprint = (option: BlueprintOption) => {
     setStrategyPreset(option.id);
     setTargetDigit(option.defaultDigit);
-    setArmedDigit(option.mode === 'EVEN_ODD' ? option.defaultDigit : null);
+    setArmedDigit(option.mode === 'OVER_UNDER' ? option.defaultDigit : null);
     setContractDuration(option.defaultDuration);
     setIsBlueprintDropdownOpen(false);
   };
 
   const isOverDisabled = !canBuyOver || isExecuting || !isStakeValid;
   const isUnderDisabled = !canBuyUnder || isExecuting || !isStakeValid;
-  const isParityDisabled = isExecuting || !isStakeValid || cooldownTicksRemaining > 0;
+  const isBarrierlessDisabled = isExecuting || !isStakeValid || cooldownTicksRemaining > 0;
   const currency = api_base?.account_info?.currency || 'USD';
 
   const readyOtherMarket = Object.entries(marketStatuses || {}).find(
@@ -648,6 +661,8 @@ export default function ManualTraderTab() {
 
   const bannerHeadline = isEvenOddMode
     ? paritySignal?.headline || `Even ${paritySignal?.evenPct ?? 50}% · Odd ${paritySignal?.oddPct ?? 50}%`
+    : isDirectionalMode
+    ? `${activeBlueprint.label} · Tick-based (no digit barrier)`
     : digitNeedsArming !== null && !tradeFeedback
     ? `Arm Digit ${digitNeedsArming} (currently armed: ${armedDigit ?? 'None'})`
     : signal.headline;
@@ -862,7 +877,7 @@ export default function ManualTraderTab() {
             </span>
           </div>
 
-          {!isEvenOddMode && canFireArmedSignal && signal.recommendedSide && armedDigit !== null ? (
+          {usesDigitArming && canFireArmedSignal && signal.recommendedSide && armedDigit !== null ? (
             <button
               type="button"
               className="manual-fire-btn"
@@ -872,7 +887,7 @@ export default function ManualTraderTab() {
             >
               ⚡ FIRE {signal.recommendedSide} {armedDigit} ({signal.confidence}%)
             </button>
-          ) : !isEvenOddMode && digitNeedsArming !== null && !isExecuting ? (
+          ) : usesDigitArming && digitNeedsArming !== null && !isExecuting ? (
             <button
               type="button"
               className="manual-arm-btn"
@@ -880,7 +895,7 @@ export default function ManualTraderTab() {
             >
               🎯 ARM DIGIT {digitNeedsArming}
             </button>
-          ) : !signal.isReady && readyOtherMarket && !isExecuting ? (
+          ) : usesDigitArming && !signal.isReady && readyOtherMarket && !isExecuting ? (
             <button
               type="button"
               className="manual-arm-btn"
@@ -911,6 +926,8 @@ export default function ManualTraderTab() {
                   : cursorParity
                   ? `CURSOR ${cursorParity}`
                   : 'PARITY LIVE'
+                : isDirectionalMode
+                ? 'DIRECTIONAL LIVE'
                 : isMatchedReadySignal
                 ? `${signal.confidence}% READY`
                 : 'LIVE FEED'}
@@ -921,7 +938,7 @@ export default function ManualTraderTab() {
         <div className="digit-stats-grid">
           <div className="digit-stats-grid__inner">
             {digitStats.map(item => {
-              const isSelected = armedDigit === item.digit;
+              const isSelected = usesDigitArming && armedDigit === item.digit;
               const isCursorHere = cursorDigit === item.digit;
               let cardModifier = '';
               if (isSelected) cardModifier = 'digit-gauge-card--selected';
@@ -931,7 +948,9 @@ export default function ManualTraderTab() {
               return (
                 <div
                   key={item.digit}
-                  onClick={() => handleArmDigit(item.digit)}
+                  onClick={() => {
+                    if (usesDigitArming) handleArmDigit(item.digit);
+                  }}
                   className={`digit-gauge-card ${cardModifier}`}
                 >
                   <ProfessionalDigitGauge
@@ -981,10 +1000,14 @@ export default function ManualTraderTab() {
           </div>
 
           <div className="config-item">
-            <span className="config-label">{isEvenOddMode ? 'Parity Skew' : 'Target Digit'}</span>
+            <span className="config-label">
+              {isEvenOddMode ? 'Parity Skew' : isDirectionalMode ? 'Execution Mode' : 'Target Digit'}
+            </span>
             <span className="config-value highlight-digit">
               {isEvenOddMode
                 ? `E ${paritySignal?.evenPct ?? 50}% / O ${paritySignal?.oddPct ?? 50}%`
+                : isDirectionalMode
+                ? 'Rise / Fall (No Barrier)'
                 : `${targetDigit} ${isDigitArmed ? `(Armed: ${armedDigit})` : '(Un-armed)'}`}
             </span>
           </div>
@@ -1049,10 +1072,10 @@ export default function ManualTraderTab() {
             <>
               <button
                 type="button"
-                disabled={isParityDisabled}
+                disabled={isBarrierlessDisabled}
                 onClick={() => executeManualOrder('DIGITEVEN')}
                 style={
-                  isParityDisabled
+                  isBarrierlessDisabled
                     ? {
                         opacity: 0.4,
                         filter: 'grayscale(100%)',
@@ -1075,10 +1098,10 @@ export default function ManualTraderTab() {
 
               <button
                 type="button"
-                disabled={isParityDisabled}
+                disabled={isBarrierlessDisabled}
                 onClick={() => executeManualOrder('DIGITODD')}
                 style={
-                  isParityDisabled
+                  isBarrierlessDisabled
                     ? {
                         opacity: 0.4,
                         filter: 'grayscale(100%)',
@@ -1097,6 +1120,50 @@ export default function ManualTraderTab() {
                 <span className="manual-trader-btn-label">Purchase Odd ({contractDuration} Ticks)</span>
                 <span className="manual-trader-btn-main">ODD ({paritySignal?.oddPct ?? 50}%)</span>
                 <span className="manual-trader-btn-payout">1 · 3 · 5 · 7 · 9</span>
+              </button>
+            </>
+          ) : isDirectionalMode ? (
+            <>
+              <button
+                type="button"
+                disabled={isBarrierlessDisabled}
+                onClick={() => executeManualOrder('CALL')}
+                style={
+                  isBarrierlessDisabled
+                    ? {
+                        opacity: 0.4,
+                        filter: 'grayscale(100%)',
+                        cursor: 'not-allowed',
+                        boxShadow: 'none',
+                      }
+                    : undefined
+                }
+                className="manual-trader-btn manual-trader-btn--over"
+              >
+                <span className="manual-trader-btn-label">Purchase Rise ({contractDuration} Ticks)</span>
+                <span className="manual-trader-btn-main">RISE (CALL)</span>
+                <span className="manual-trader-btn-payout">Exit &gt; Entry</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBarrierlessDisabled}
+                onClick={() => executeManualOrder('PUT')}
+                style={
+                  isBarrierlessDisabled
+                    ? {
+                        opacity: 0.4,
+                        filter: 'grayscale(100%)',
+                        cursor: 'not-allowed',
+                        boxShadow: 'none',
+                      }
+                    : undefined
+                }
+                className="manual-trader-btn manual-trader-btn--under"
+              >
+                <span className="manual-trader-btn-label">Purchase Fall ({contractDuration} Ticks)</span>
+                <span className="manual-trader-btn-main">FALL (PUT)</span>
+                <span className="manual-trader-btn-payout">Exit &lt; Entry</span>
               </button>
             </>
           ) : (
