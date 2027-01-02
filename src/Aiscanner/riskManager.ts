@@ -25,6 +25,7 @@ export class RiskManager {
   private static cooldownRemaining: number = 0;
   private static maxConsecutiveLosses: number = 3;
   private static readonly MAX_MARTINGALE_STEPS: number = 3;
+  private static readonly MAX_PROCESSED_CONTRACTS: number = 500;
 
   private static cumulativeSessionPnL: number = 0;
   private static totalCycles: number = 0;
@@ -32,6 +33,7 @@ export class RiskManager {
   private static processedContractIds: Set<string> = new Set();
   public static liveExecutionLock: boolean = false;
   private static isInitialized: boolean = false;
+  private static isAlertHookInstalled: boolean = false;
   private static boundMessageHandler: ((event: MessageEvent) => void) | null = null;
 
   public static configure(
@@ -39,10 +41,10 @@ export class RiskManager {
     takeProfit?: number,
     extraConfig?: RiskManagerConfig
   ): void {
-    if (stopLoss !== undefined) {
+    if (stopLoss !== undefined && Number.isFinite(Number(stopLoss))) {
       this.monitoredStopLoss = Number(stopLoss);
     }
-    if (takeProfit !== undefined) {
+    if (takeProfit !== undefined && Number.isFinite(Number(takeProfit))) {
       this.monitoredTakeProfit = Number(takeProfit);
     }
     if (extraConfig?.stake !== undefined && Number(extraConfig.stake) > 0) {
@@ -51,10 +53,10 @@ export class RiskManager {
     if (extraConfig?.maxStake !== undefined && Number(extraConfig.maxStake) > 0) {
       this.maxStakeCap = Number(extraConfig.maxStake);
     }
-    if (extraConfig?.takeProfit !== undefined) {
+    if (extraConfig?.takeProfit !== undefined && Number.isFinite(Number(extraConfig.takeProfit))) {
       this.monitoredTakeProfit = Number(extraConfig.takeProfit);
     }
-    if (extraConfig?.stopLoss !== undefined) {
+    if (extraConfig?.stopLoss !== undefined && Number.isFinite(Number(extraConfig.stopLoss))) {
       this.monitoredStopLoss = Number(extraConfig.stopLoss);
     }
     if (extraConfig?.recoveryRunsTarget !== undefined && Number(extraConfig.recoveryRunsTarget) > 0) {
@@ -102,22 +104,24 @@ export class RiskManager {
       recoveryRunsTarget: this.recoveryRunsTarget,
       cooldownTicks: this.cooldownTicks,
       maxConsecutiveLosses: this.maxConsecutiveLosses,
-      cumulativeSessionPnL: this.cumulativeSessionPnL,
+      cumulativeSessionPnL: Number(this.cumulativeSessionPnL.toFixed(2)),
       totalCycles: this.totalCycles,
+      takeProfit: this.monitoredTakeProfit,
+      stopLoss: this.monitoredStopLoss,
     };
   }
 
   public static initPipeline(): void {
+    this.suppressNativeAlerts();
+
     if (this.isInitialized) {
-      this.suppressNativeAlerts();
       return;
     }
     this.isInitialized = true;
 
-    this.suppressNativeAlerts();
-
     if (!this.boundMessageHandler) {
       this.boundMessageHandler = (event: MessageEvent) => {
+        if (typeof event.data !== 'string') return;
         try {
           const incomingFrame = JSON.parse(event.data);
 
@@ -127,7 +131,10 @@ export class RiskManager {
 
           if (incomingFrame.msg_type === 'proposal_open_contract') {
             const contract = incomingFrame.proposal_open_contract;
-            if (contract && (contract.is_expired || contract.status !== 'open')) {
+            const isSettled = Boolean(
+              contract && (contract.is_expired || contract.is_sold || contract.status !== 'open')
+            );
+            if (isSettled) {
               this.handleSettlement(contract);
             }
           }
@@ -146,35 +153,46 @@ export class RiskManager {
   }
 
   private static suppressNativeAlerts(): void {
-    if (typeof window === 'undefined') return;
-    const originalAlert = window.alert;
+    if (typeof window === 'undefined' || this.isAlertHookInstalled) return;
+    this.isAlertHookInstalled = true;
+
+    const originalAlert = window.alert.bind(window);
     window.alert = function (message?: any) {
       const msgStr = String(message || '').toLowerCase();
       if (
         msgStr.includes('profit threshold') ||
         msgStr.includes('drawdown') ||
-        msgStr.includes('circuit breaker') ||
-        msgStr.includes('profit') ||
-        msgStr.includes('loss')
+        msgStr.includes('circuit breaker')
       ) {
         console.log('[RiskManager] Suppressed native browser alert:', message);
         return;
       }
-      return originalAlert.apply(window, arguments as any);
+      return originalAlert(message);
     };
   }
 
-  private static handleSettlement(contractNode: any): void {
-    const contractId = String(contractNode.contract_id || '');
+  private static recordProcessedContract(contractId: string): void {
+    if (!contractId) return;
+    if (this.processedContractIds.size >= this.MAX_PROCESSED_CONTRACTS) {
+      const oldest = this.processedContractIds.values().next().value;
+      if (oldest !== undefined) {
+        this.processedContractIds.delete(oldest);
+      }
+    }
+    this.processedContractIds.add(contractId);
+  }
 
+  private static handleSettlement(contractNode: any): void {
+    if (this.liveExecutionLock) return;
+
+    const contractId = String(contractNode.contract_id || '');
     if (contractId && this.processedContractIds.has(contractId)) {
       return;
     }
-    if (contractId) {
-      this.processedContractIds.add(contractId);
-    }
+    this.recordProcessedContract(contractId);
 
-    const profit = parseFloat(contractNode.profit) || 0;
+    const rawProfit = Number(contractNode.profit);
+    const profit = Number.isFinite(rawProfit) ? rawProfit : 0;
     const isWin = profit > 0;
 
     ScannerBridge.recordTradeOutcome(isWin);
@@ -190,10 +208,15 @@ export class RiskManager {
       this.cooldownRemaining = this.cooldownTicks;
 
       if (this.consecutiveLosses >= lossCap) {
-        console.warn(`[RiskManager] Max consecutive loss / recovery step (${lossCap}) reached! Forcing stake reset.`);
+        console.warn(
+          `[RiskManager] Max consecutive loss / recovery step (${lossCap}) reached! Forcing stake reset.`
+        );
         this.currentStakeValue = this.baseStake;
         const globalWin = window as any;
-        if (globalWin.derivBotAppStore && typeof globalWin.derivBotAppStore.resetMultiplier === 'function') {
+        if (
+          globalWin.derivBotAppStore &&
+          typeof globalWin.derivBotAppStore.resetMultiplier === 'function'
+        ) {
           globalWin.derivBotAppStore.resetMultiplier();
         }
       } else {
@@ -202,29 +225,26 @@ export class RiskManager {
       }
     }
 
-    const summaryProfitEl = document.querySelector('[class*="total-profit"], [class*="pnl"]');
-    if (summaryProfitEl && summaryProfitEl.textContent) {
-      const parsedSummary = parseFloat(summaryProfitEl.textContent.replace(/[^0-9.-]+/g, ''));
-      if (!isNaN(parsedSummary)) {
-        this.cumulativeSessionPnL = parsedSummary;
-      } else {
-        this.cumulativeSessionPnL += profit;
-      }
-    } else {
-      this.cumulativeSessionPnL += profit;
-    }
-
+    // Track authoritative session P&L from settled contracts rather than DOM scraping
+    this.cumulativeSessionPnL = Number((this.cumulativeSessionPnL + profit).toFixed(4));
     this.totalCycles += 1;
 
     console.log(
-      `[RiskManager] Cycle ${this.totalCycles} Settled (ID: ${contractId}): $${profit.toFixed(2)} | Synchronized PnL: $${this.cumulativeSessionPnL.toFixed(2)} | Streak Losses: ${this.consecutiveLosses} | Cooldown: ${this.cooldownRemaining} | Next Stake: $${this.getNextStake().toFixed(2)}`
+      `[RiskManager] Cycle ${this.totalCycles} Settled (ID: ${contractId}): $${profit.toFixed(2)} | Session PnL: $${this.cumulativeSessionPnL.toFixed(2)} | Streak Losses: ${this.consecutiveLosses} | Cooldown: ${this.cooldownRemaining} | Next Stake: $${this.getNextStake().toFixed(2)}`
     );
 
     if (this.monitoredTakeProfit > 0 && this.cumulativeSessionPnL >= this.monitoredTakeProfit) {
-      AudioAlerts.showModal('PROFIT', this.cumulativeSessionPnL, this.monitoredTakeProfit, this.totalCycles);
+      AudioAlerts.showModal('PROFIT', this.cumulativeSessionPnL, this.monitoredTakeProfit, this.totalCycles, {
+        reason: 'TARGET_PROFIT',
+      });
       this.haltOperations();
-    } else if (this.monitoredStopLoss > 0 && this.cumulativeSessionPnL <= -Math.abs(this.monitoredStopLoss)) {
-      AudioAlerts.showModal('LOSS', this.cumulativeSessionPnL, this.monitoredStopLoss, this.totalCycles);
+    } else if (
+      this.monitoredStopLoss > 0 &&
+      this.cumulativeSessionPnL <= -Math.abs(this.monitoredStopLoss)
+    ) {
+      AudioAlerts.showModal('LOSS', this.cumulativeSessionPnL, this.monitoredStopLoss, this.totalCycles, {
+        reason: 'STOP_LOSS',
+      });
       this.haltOperations();
     }
   }
@@ -265,9 +285,6 @@ export class RiskManager {
         (btn as HTMLElement).click();
       }
     });
-
-    this.monitoredTakeProfit = 0;
-    this.monitoredStopLoss = 0;
   }
 }
 
