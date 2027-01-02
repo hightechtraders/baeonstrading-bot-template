@@ -11,8 +11,8 @@ import { TradingPreloader } from '@/components/trading-preloader/TradingPreloade
 import { LandingPage } from '@/components/LandingPage';
 import './app-root.scss';
 
-const PRELOADER_MIN_TIME_MS = 7000;
-const PRELOADER_FADE_BUFFER_MS = 800;
+const PRELOADER_MIN_TIME_MS = 1000;
+const PRELOADER_FADE_BUFFER_MS = 200;
 
 const AppContent = lazy(() => import('./app-content'));
 
@@ -58,10 +58,10 @@ const AppRoot = () => {
     const preloader_started_at = useRef<number>(performance.now());
     const [is_api_initialized, setIsApiInitialized] = useState(false);
 
-    // Track whether the initial 7-second preloader phase has finished for unauthenticated users
+    // Track whether the initial preloader phase has finished for unauthenticated users
     const [isPreloaded, setIsPreloaded] = useState(false);
 
-    // Track whether the post-redirect 7-second preloader phase has finished for authenticated users
+    // Track whether the post-redirect preloader phase has finished for authenticated users
     const [isWorkspacePreloaded, setIsWorkspacePreloaded] = useState(false);
 
     // 1. Strict Gate: Only consider authenticated if the user actively clicked login or returned via OAuth redirect callback in the current session
@@ -117,7 +117,7 @@ const AppRoot = () => {
         }
     };
 
-    // Anchored safety fallback timers (7000ms bar + 800ms pause/fade = 7800ms from mount)
+    // Anchored safety fallback timers (1000ms bar + 200ms pause/fade = 1200ms from mount)
     useEffect(() => {
         const totalDuration = PRELOADER_MIN_TIME_MS + PRELOADER_FADE_BUFFER_MS;
         const remaining = Math.max(0, totalDuration - (performance.now() - preloader_started_at.current));
@@ -259,7 +259,7 @@ const AppRoot = () => {
         );
     }
 
-    // If authenticated: hold preloader until 7s animation AND workspace store/API are ready
+    // If authenticated: hold preloader until animation AND workspace store/API are ready
     if (!store || !is_api_initialized || !isWorkspacePreloaded) {
         return (
             <AppRootLoader
