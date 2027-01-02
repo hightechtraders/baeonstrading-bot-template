@@ -8,12 +8,24 @@ export type StrategyPreset =
   | 'OVER_1_UNDER_8_RECOVERY'
   | 'OVER_2_UNDER_7_RED_CURSOR'
   | 'OVER_3_UNDER_6_CONSECUTIVE'
-  | 'OVER_4_UNDER_5_MOMENTUM';
+  | 'OVER_4_UNDER_5_MOMENTUM'
+  | 'EVEN_ODD_STREAK_FADE';
 
 export interface StrategySignal {
   isReady: boolean;
   recommendedSide: 'OVER' | 'UNDER' | null;
   recommendedDigit?: number | null;
+  confidence: number;
+  headline: string;
+  subtext: string;
+}
+
+export interface ParitySignal {
+  evenPct: number;
+  oddPct: number;
+  streakType: 'E' | 'O' | null;
+  streakLength: number;
+  recommendedSide: 'EVEN' | 'ODD' | null;
   confidence: number;
   headline: string;
   subtext: string;
@@ -98,6 +110,15 @@ const BLUEPRINT_RULES: Record<StrategyPreset, PresetBlueprintRule> = {
     underLosingDigits: [5, 6, 7, 8, 9],
     baseCap: 46,
     armedCap: 49,
+    minReadyScore: 65,
+  },
+  EVEN_ODD_STREAK_FADE: {
+    overDigit: 3,
+    underDigit: 6,
+    overLosingDigits: [0, 1, 2, 3],
+    underLosingDigits: [6, 7, 8, 9],
+    baseCap: 37,
+    armedCap: 40,
     minReadyScore: 65,
   },
 };
@@ -195,7 +216,7 @@ const evaluatePresetCore = (
     };
   }
 
-  const rule = BLUEPRINT_RULES[preset];
+  const rule = BLUEPRINT_RULES[preset] || BLUEPRINT_RULES.OVER_3_UNDER_6_CONSECUTIVE;
   const slice100 = digits.slice(-100);
   const slice15 = slice100.slice(-15);
   const last8 = slice100.slice(-8);
@@ -628,6 +649,64 @@ export function useManualMultiStream(
     return { digit, percent, trend };
   });
 
+  // 3b. Compute Even / Odd parity distribution & streak fade from the same buffer
+  const paritySignal: ParitySignal = (() => {
+    if (analysisBuffer.length < 40) {
+      return {
+        evenPct: 50,
+        oddPct: 50,
+        streakType: null,
+        streakLength: 0,
+        recommendedSide: null,
+        confidence: 0,
+        headline: `Warming up parity buffer (${analysisBuffer.length}/40 ticks)...`,
+        subtext: 'Collecting Even/Odd sample',
+      };
+    }
+
+    let evenCount = 0;
+    for (const d of analysisBuffer) {
+      if (d % 2 === 0) evenCount += 1;
+    }
+    const evenPct = Number(((evenCount / analysisBuffer.length) * 100).toFixed(1));
+    const oddPct = Number((100 - evenPct).toFixed(1));
+
+    const lastDigit = analysisBuffer[analysisBuffer.length - 1];
+    const streakType: 'E' | 'O' = lastDigit % 2 === 0 ? 'E' : 'O';
+    let streakLength = 0;
+    for (let i = analysisBuffer.length - 1; i >= 0; i -= 1) {
+      const t: 'E' | 'O' = analysisBuffer[i] % 2 === 0 ? 'E' : 'O';
+      if (t === streakType) streakLength += 1;
+      else break;
+    }
+
+    const canFadeOdd = streakType === 'O' && streakLength >= 3 && oddPct >= 54;
+    const canFadeEven = streakType === 'E' && streakLength >= 3 && evenPct >= 54;
+    const recommendedSide: 'EVEN' | 'ODD' | null = canFadeOdd
+      ? 'EVEN'
+      : canFadeEven
+      ? 'ODD'
+      : null;
+
+    const dominantGap = Math.abs(evenPct - oddPct);
+    const confidence = recommendedSide
+      ? Math.min(92, Math.round(62 + dominantGap * 1.4 + Math.min(streakLength, 6) * 3))
+      : Math.max(0, Math.min(59, Math.round(45 + dominantGap)));
+
+    return {
+      evenPct,
+      oddPct,
+      streakType,
+      streakLength,
+      recommendedSide,
+      confidence,
+      headline: recommendedSide
+        ? `PARITY READY: ${recommendedSide} (${confidence}%) | Fade ${streakLength}x ${streakType}`
+        : `Parity Watch: E ${evenPct}% / O ${oddPct}% | Streak ${streakLength}${streakType}`,
+      subtext: `Cursor ${cursorDigit} (${cursorDigit % 2 === 0 ? 'EVEN' : 'ODD'}) · Need 3+ streak & 54%+ skew`,
+    };
+  })();
+
   // 4. Evaluate active strategy signal with 3-to-4 Tick Latch Window
   const evaluateSignal = (): StrategySignal => {
     if (cooldownTicksRemaining > 0) {
@@ -736,6 +815,7 @@ export function useManualMultiStream(
     recentDigits,
     payouts,
     signal: evaluateSignal(),
+    paritySignal,
     marketStatuses,
     isStakeValid,
     stakeError,
