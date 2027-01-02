@@ -32,7 +32,7 @@ const LOADING_STEPS = [
 export const TradingPreloader: React.FC<TradingPreloaderProps> = ({
     appName = 'TraderScore',
     subtitle = 'ALGORITHMIC DERIV SUITE',
-    minLoadingTime = 7000,
+    minLoadingTime = 1000,
     onLoadingComplete
 }) => {
     const networkCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -184,8 +184,8 @@ export const TradingPreloader: React.FC<TradingPreloaderProps> = ({
                         if (onLoadingComplete) {
                             onLoadingComplete();
                         }
-                    }, 600);
-                }, 200);
+                    }, 200);
+                }, 100);
             }
         };
 
