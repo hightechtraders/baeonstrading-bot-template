@@ -238,6 +238,9 @@ export default function ManualTraderTab() {
   const [tradeToasts, setTradeToasts] = useState<TradeToast[]>([]);
   const [cooldownTicksRemaining, setCooldownTicksRemaining] = useState<number>(0);
 
+  const tickPricesRef = useRef<number[]>([]);
+  const [tickVersion, setTickVersion] = useState<number>(0);
+
   const blueprintDropdownRef = useRef<HTMLDivElement | null>(null);
   const marketDropdownRef = useRef<HTMLDivElement | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -323,10 +326,20 @@ export default function ManualTraderTab() {
   }, []);
 
   useEffect(() => {
+    tickPricesRef.current = [];
+    setTickVersion(v => v + 1);
+  }, [symbolCode, strategyPreset]);
+
+  useEffect(() => {
     const onRealTick = (e: Event) => {
-      const customEvent = e as CustomEvent<{ assetName: string }>;
-      if (customEvent.detail?.assetName === symbolCode) {
+      const detail = (e as CustomEvent<{ assetName?: string; price?: number; quote?: number }>).detail;
+      if (detail?.assetName === symbolCode) {
         setCooldownTicksRemaining(prev => (prev > 0 ? prev - 1 : 0));
+        const rawPrice = detail?.price ?? detail?.quote;
+        if (typeof rawPrice === 'number' && Number.isFinite(rawPrice)) {
+          tickPricesRef.current = [...tickPricesRef.current.slice(-29), rawPrice];
+          setTickVersion(v => v + 1);
+        }
       }
     };
 
@@ -419,6 +432,109 @@ export default function ManualTraderTab() {
     cooldownTicksRemaining
   );
 
+  const directionalSignal = useMemo(() => {
+    void tickVersion;
+    const prices = tickPricesRef.current;
+    if (prices.length < 3) {
+      return {
+        isReady: false,
+        side: null as 'CALL' | 'PUT' | null,
+        label: 'RISE' as 'RISE' | 'FALL',
+        confidence: 0,
+        headline: `Scanning ${symbolCode} ticks for ${activeBlueprint.label}...`,
+      };
+    }
+
+    let streak = 0;
+    for (let i = prices.length - 1; i > 0; i--) {
+      const diff = prices[i] - prices[i - 1];
+      if (diff === 0) break;
+      const dir = diff > 0 ? 1 : -1;
+      if (streak === 0) {
+        streak = dir;
+      } else if (Math.sign(streak) === dir) {
+        streak += dir;
+      } else {
+        break;
+      }
+    }
+
+    if (strategyPreset === 'BOLLINGER_SQUEEZE_BREAKOUT') {
+      const window = prices.slice(-20);
+      if (window.length < 20) {
+        return {
+          isReady: false,
+          side: null as 'CALL' | 'PUT' | null,
+          label: 'RISE' as 'RISE' | 'FALL',
+          confidence: 0,
+          headline: `Building 20-tick Bollinger window (${window.length}/20)...`,
+        };
+      }
+      const mean = window.reduce((a, b) => a + b, 0) / window.length;
+      const variance = window.reduce((sum, p) => sum + (p - mean) ** 2, 0) / window.length;
+      const stdDev = Math.sqrt(variance);
+      const latest = window[window.length - 1];
+      const upper = mean + 2 * stdDev;
+      const lower = mean - 2 * stdDev;
+
+      if (stdDev > 0 && latest > upper) {
+        return {
+          isReady: true,
+          side: 'CALL' as const,
+          label: 'RISE' as const,
+          confidence: 78,
+          headline: 'BREAKOUT READY: Price > 2σ Upper Band · Fire RISE',
+        };
+      }
+      if (stdDev > 0 && latest < lower) {
+        return {
+          isReady: true,
+          side: 'PUT' as const,
+          label: 'FALL' as const,
+          confidence: 78,
+          headline: 'BREAKOUT READY: Price < 2σ Lower Band · Fire FALL',
+        };
+      }
+      return {
+        isReady: false,
+        side: null as 'CALL' | 'PUT' | null,
+        label: 'RISE' as const,
+        confidence: 0,
+        headline: 'Squeeze watch: waiting for 20-tick 2σ breakout',
+      };
+    }
+
+    const requiredRun = strategyPreset === 'MOMENTUM_RUNS_CONTINUATION' ? 3 : 2;
+    if (streak >= requiredRun) {
+      return {
+        isReady: true,
+        side: 'CALL' as const,
+        label: 'RISE' as const,
+        confidence: Math.min(92, 65 + streak * 7),
+        headline: `SIGNAL READY: ${streak}x Rise run · Fire RISE`,
+      };
+    }
+    if (streak <= -requiredRun) {
+      return {
+        isReady: true,
+        side: 'PUT' as const,
+        label: 'FALL' as const,
+        confidence: Math.min(92, 65 + Math.abs(streak) * 7),
+        headline: `SIGNAL READY: ${Math.abs(streak)}x Fall run · Fire FALL`,
+      };
+    }
+
+    return {
+      isReady: false,
+      side: null as 'CALL' | 'PUT' | null,
+      label: streak < 0 ? ('FALL' as const) : ('RISE' as const),
+      confidence: 0,
+      headline: `Waiting for ${requiredRun}x tick streak (current: ${
+        streak === 0 ? 'flat' : `${streak > 0 ? '+' : ''}${streak}`
+      })`,
+    };
+  }, [activeBlueprint.label, strategyPreset, symbolCode, tickVersion]);
+
   const cursorParity =
     cursorDigit !== null && cursorDigit !== undefined
       ? cursorDigit % 2 === 0
@@ -444,10 +560,20 @@ export default function ManualTraderTab() {
     ? targetDigit
     : null;
 
+  const isParityReady =
+    isEvenOddMode &&
+    Boolean(paritySignal?.recommendedSide) &&
+    (paritySignal?.confidence ?? 0) >= 60;
+
+  const isDirectionalReady =
+    isDirectionalMode &&
+    directionalSignal.isReady &&
+    directionalSignal.side !== null;
+
   const isMatchedReadySignal = isEvenOddMode
-    ? Boolean(paritySignal?.recommendedSide)
+    ? isParityReady
     : isDirectionalMode
-    ? true
+    ? isDirectionalReady
     : Boolean(signal.isReady) &&
       Boolean(signal.recommendedSide) &&
       digitNeedsArming === null &&
@@ -455,12 +581,11 @@ export default function ManualTraderTab() {
 
   const isClearEntryGlowing =
     !tradeFeedback &&
-    (isEvenOddMode
-      ? Boolean(paritySignal?.recommendedSide)
-      : isDirectionalMode
-      ? false
-      : isMatchedReadySignal &&
-        (typeof signal.headline !== 'string' || !signal.headline.includes('Arm Digit')));
+    cooldownTicksRemaining === 0 &&
+    isMatchedReadySignal &&
+    (usesDigitArming
+      ? typeof signal.headline !== 'string' || !signal.headline.includes('Arm Digit')
+      : true);
 
   const canFireArmedSignal =
     usesDigitArming &&
@@ -469,8 +594,19 @@ export default function ManualTraderTab() {
     !isExecuting &&
     cooldownTicksRemaining === 0;
 
+  const canFireBarrierlessSignal =
+    !usesDigitArming &&
+    isMatchedReadySignal &&
+    isStakeValid &&
+    !isExecuting &&
+    cooldownTicksRemaining === 0;
+
   const isBrightOver = canFireArmedSignal && signal.recommendedSide === 'OVER';
   const isBrightUnder = canFireArmedSignal && signal.recommendedSide === 'UNDER';
+  const isBrightEven = canFireBarrierlessSignal && paritySignal?.recommendedSide === 'EVEN';
+  const isBrightOdd = canFireBarrierlessSignal && paritySignal?.recommendedSide === 'ODD';
+  const isBrightRise = canFireBarrierlessSignal && directionalSignal.side === 'CALL';
+  const isBrightFall = canFireBarrierlessSignal && directionalSignal.side === 'PUT';
 
   const executeManualOrder = useCallback(
     async (direction: ContractExecutionType) => {
@@ -660,9 +796,11 @@ export default function ManualTraderTab() {
   const displayDigit = armedDigit ?? targetDigit;
 
   const bannerHeadline = isEvenOddMode
-    ? paritySignal?.headline || `Even ${paritySignal?.evenPct ?? 50}% · Odd ${paritySignal?.oddPct ?? 50}%`
+    ? isParityReady
+      ? paritySignal?.headline || `SIGNAL READY: Fire ${paritySignal?.recommendedSide}`
+      : `Scanning parity (${paritySignal?.evenPct ?? 50}% E / ${paritySignal?.oddPct ?? 50}% O) — wait for signal`
     : isDirectionalMode
-    ? `${activeBlueprint.label} · Tick-based (no digit barrier)`
+    ? directionalSignal.headline
     : digitNeedsArming !== null && !tradeFeedback
     ? `Arm Digit ${digitNeedsArming} (currently armed: ${armedDigit ?? 'None'})`
     : signal.headline;
@@ -700,6 +838,16 @@ export default function ManualTraderTab() {
             background: rgba(0, 240, 255, 0.18);
             border-color: rgba(0, 240, 255, 0.75);
             box-shadow: 0 0 18px rgba(0, 240, 255, 0.45), 0 0 8px rgba(52, 211, 153, 0.35);
+          }
+        }
+        @keyframes signalButtonFlash {
+          0%, 100% {
+            filter: brightness(1.06);
+            box-shadow: 0 0 12px rgba(0, 240, 255, 0.38);
+          }
+          50% {
+            filter: brightness(1.22);
+            box-shadow: 0 0 22px rgba(52, 211, 153, 0.7), 0 0 10px rgba(0, 240, 255, 0.55);
           }
         }
         .manual-trader-wrapper .manual-status-banner.manual-status-banner--clear-entry {
@@ -914,6 +1062,24 @@ export default function ManualTraderTab() {
             >
               ⚡ {readyOtherMarket[0]} ({readyOtherMarket[1].side} {readyOtherMarket[1].digit})
             </button>
+          ) : isEvenOddMode && canFireBarrierlessSignal && paritySignal?.recommendedSide ? (
+            <button
+              type="button"
+              className="manual-fire-btn"
+              onClick={() =>
+                executeManualOrder(paritySignal.recommendedSide === 'EVEN' ? 'DIGITEVEN' : 'DIGITODD')
+              }
+            >
+              ⚡ FIRE {paritySignal.recommendedSide} ({paritySignal.confidence}%)
+            </button>
+          ) : isDirectionalMode && canFireBarrierlessSignal && directionalSignal.side ? (
+            <button
+              type="button"
+              className="manual-fire-btn"
+              onClick={() => executeManualOrder(directionalSignal.side!)}
+            >
+              ⚡ FIRE {directionalSignal.label} ({directionalSignal.confidence}%)
+            </button>
           ) : (
             <span className="manual-status-badge">
               {isExecuting
@@ -925,9 +1091,9 @@ export default function ManualTraderTab() {
                   ? `${paritySignal.confidence}% ${paritySignal.recommendedSide}`
                   : cursorParity
                   ? `CURSOR ${cursorParity}`
-                  : 'PARITY LIVE'
+                  : 'PARITY SCAN'
                 : isDirectionalMode
-                ? 'DIRECTIONAL LIVE'
+                ? 'SIGNAL SCAN'
                 : isMatchedReadySignal
                 ? `${signal.confidence}% READY`
                 : 'LIVE FEED'}
@@ -1075,17 +1241,10 @@ export default function ManualTraderTab() {
                 disabled={isBarrierlessDisabled}
                 onClick={() => executeManualOrder('DIGITEVEN')}
                 style={
-                  isBarrierlessDisabled
+                  isBrightEven
                     ? {
-                        opacity: 0.4,
-                        filter: 'grayscale(100%)',
-                        cursor: 'not-allowed',
-                        boxShadow: 'none',
-                      }
-                    : paritySignal?.recommendedSide === 'EVEN'
-                    ? {
-                        outline: '2px solid rgba(0, 240, 255, 0.85)',
-                        boxShadow: '0 0 16px rgba(0, 240, 255, 0.45)',
+                        outline: '2px solid rgba(0, 240, 255, 0.9)',
+                        animation: 'signalButtonFlash 0.9s ease-in-out infinite',
                       }
                     : undefined
                 }
@@ -1101,17 +1260,10 @@ export default function ManualTraderTab() {
                 disabled={isBarrierlessDisabled}
                 onClick={() => executeManualOrder('DIGITODD')}
                 style={
-                  isBarrierlessDisabled
+                  isBrightOdd
                     ? {
-                        opacity: 0.4,
-                        filter: 'grayscale(100%)',
-                        cursor: 'not-allowed',
-                        boxShadow: 'none',
-                      }
-                    : paritySignal?.recommendedSide === 'ODD'
-                    ? {
-                        outline: '2px solid rgba(251, 113, 133, 0.85)',
-                        boxShadow: '0 0 16px rgba(244, 63, 94, 0.45)',
+                        outline: '2px solid rgba(251, 113, 133, 0.9)',
+                        animation: 'signalButtonFlash 0.9s ease-in-out infinite',
                       }
                     : undefined
                 }
@@ -1129,12 +1281,10 @@ export default function ManualTraderTab() {
                 disabled={isBarrierlessDisabled}
                 onClick={() => executeManualOrder('CALL')}
                 style={
-                  isBarrierlessDisabled
+                  isBrightRise
                     ? {
-                        opacity: 0.4,
-                        filter: 'grayscale(100%)',
-                        cursor: 'not-allowed',
-                        boxShadow: 'none',
+                        outline: '2px solid rgba(0, 240, 255, 0.9)',
+                        animation: 'signalButtonFlash 0.9s ease-in-out infinite',
                       }
                     : undefined
                 }
@@ -1150,12 +1300,10 @@ export default function ManualTraderTab() {
                 disabled={isBarrierlessDisabled}
                 onClick={() => executeManualOrder('PUT')}
                 style={
-                  isBarrierlessDisabled
+                  isBrightFall
                     ? {
-                        opacity: 0.4,
-                        filter: 'grayscale(100%)',
-                        cursor: 'not-allowed',
-                        boxShadow: 'none',
+                        outline: '2px solid rgba(251, 113, 133, 0.9)',
+                        animation: 'signalButtonFlash 0.9s ease-in-out infinite',
                       }
                     : undefined
                 }
@@ -1173,18 +1321,10 @@ export default function ManualTraderTab() {
                 disabled={isOverDisabled}
                 onClick={() => executeManualOrder('DIGITOVER')}
                 style={
-                  isOverDisabled
+                  isBrightOver
                     ? {
-                        opacity: 0.4,
-                        filter: 'grayscale(100%)',
-                        cursor: 'not-allowed',
-                        boxShadow: 'none',
-                      }
-                    : isBrightOver
-                    ? {
-                        outline: '2px solid rgba(0, 240, 255, 0.85)',
-                        boxShadow: '0 0 16px rgba(0, 240, 255, 0.45)',
-                        filter: 'brightness(1.08)',
+                        outline: '2px solid rgba(0, 240, 255, 0.9)',
+                        animation: 'signalButtonFlash 0.9s ease-in-out infinite',
                       }
                     : undefined
                 }
@@ -1200,18 +1340,10 @@ export default function ManualTraderTab() {
                 disabled={isUnderDisabled}
                 onClick={() => executeManualOrder('DIGITUNDER')}
                 style={
-                  isUnderDisabled
+                  isBrightUnder
                     ? {
-                        opacity: 0.4,
-                        filter: 'grayscale(100%)',
-                        cursor: 'not-allowed',
-                        boxShadow: 'none',
-                      }
-                    : isBrightUnder
-                    ? {
-                        outline: '2px solid rgba(251, 113, 133, 0.85)',
-                        boxShadow: '0 0 16px rgba(244, 63, 94, 0.45)',
-                        filter: 'brightness(1.08)',
+                        outline: '2px solid rgba(251, 113, 133, 0.9)',
+                        animation: 'signalButtonFlash 0.9s ease-in-out infinite',
                       }
                     : undefined
                 }
