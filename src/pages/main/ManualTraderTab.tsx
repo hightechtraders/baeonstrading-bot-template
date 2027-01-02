@@ -15,7 +15,6 @@ interface TradeToast {
 
 type BlueprintOptionId =
   | StrategyPreset
-  | 'EVEN_ODD_STREAK_FADE'
   | 'BOLLINGER_SQUEEZE_BREAKOUT'
   | 'MOMENTUM_RUNS_CONTINUATION'
   | 'RISE_FALL_COPIER';
@@ -66,7 +65,7 @@ const BLUEPRINT_OPTIONS: BlueprintOption[] = [
   },
   {
     id: 'EVEN_ODD_STREAK_FADE',
-    streamPreset: 'OVER_3_UNDER_6_CONSECUTIVE',
+    streamPreset: 'EVEN_ODD_STREAK_FADE',
     label: 'Even / Odd (Parity Skew + Fade)',
     mode: 'EVEN_ODD',
     defaultDigit: 0,
@@ -403,6 +402,7 @@ export default function ManualTraderTab() {
     cursorDigit,
     payouts,
     signal,
+    paritySignal,
     marketStatuses,
     isStakeValid,
     stakeError,
@@ -417,30 +417,12 @@ export default function ManualTraderTab() {
     cooldownTicksRemaining
   );
 
-  const paritySummary = useMemo(() => {
-    let evenSum = 0;
-    let oddSum = 0;
-    for (const item of digitStats || []) {
-      const pct = Number(item.percent) || 0;
-      if (item.digit % 2 === 0) evenSum += pct;
-      else oddSum += pct;
-    }
-    const total = evenSum + oddSum;
-    const evenPct = total > 0 ? Number(((evenSum / total) * 100).toFixed(1)) : 50;
-    const oddPct = total > 0 ? Number((100 - evenPct).toFixed(1)) : 50;
-    const cursorParity = cursorDigit !== null && cursorDigit !== undefined
+  const cursorParity =
+    cursorDigit !== null && cursorDigit !== undefined
       ? cursorDigit % 2 === 0
         ? 'EVEN'
         : 'ODD'
       : null;
-
-    return {
-      evenPct,
-      oddPct,
-      cursorParity,
-      suggestedSide: evenPct >= 56 ? 'ODD' : oddPct >= 56 ? 'EVEN' : null,
-    };
-  }, [digitStats, cursorDigit]);
 
   const signalDigit: number | null | undefined =
     signal.recommendedDigit !== null && signal.recommendedDigit !== undefined
@@ -462,7 +444,7 @@ export default function ManualTraderTab() {
       : null;
 
   const isMatchedReadySignal = isEvenOddMode
-    ? true
+    ? Boolean(paritySignal?.recommendedSide)
     : Boolean(signal.isReady) &&
       Boolean(signal.recommendedSide) &&
       digitNeedsArming === null &&
@@ -470,12 +452,13 @@ export default function ManualTraderTab() {
 
   const isClearEntryGlowing =
     !tradeFeedback &&
-    isMatchedReadySignal &&
     (isEvenOddMode
-      ? paritySummary.suggestedSide !== null
-      : typeof signal.headline !== 'string' || !signal.headline.includes('Arm Digit'));
+      ? Boolean(paritySignal?.recommendedSide)
+      : isMatchedReadySignal &&
+        (typeof signal.headline !== 'string' || !signal.headline.includes('Arm Digit')));
 
   const canFireArmedSignal =
+    !isEvenOddMode &&
     isMatchedReadySignal &&
     isStakeValid &&
     !isExecuting &&
@@ -664,9 +647,7 @@ export default function ManualTraderTab() {
   const displayDigit = armedDigit ?? targetDigit;
 
   const bannerHeadline = isEvenOddMode
-    ? `Even ${paritySummary.evenPct}% · Odd ${paritySummary.oddPct}%${
-        paritySummary.suggestedSide ? ` · Skew suggests ${paritySummary.suggestedSide}` : ' · Balanced window'
-      }`
+    ? paritySignal?.headline || `Even ${paritySignal?.evenPct ?? 50}% · Odd ${paritySignal?.oddPct ?? 50}%`
     : digitNeedsArming !== null && !tradeFeedback
     ? `Arm Digit ${digitNeedsArming} (currently armed: ${armedDigit ?? 'None'})`
     : signal.headline;
@@ -925,8 +906,10 @@ export default function ManualTraderTab() {
                 : cooldownTicksRemaining > 0
                 ? `COOLDOWN (${cooldownTicksRemaining}T)`
                 : isEvenOddMode
-                ? paritySummary.cursorParity
-                  ? `CURSOR ${paritySummary.cursorParity}`
+                ? paritySignal?.recommendedSide
+                  ? `${paritySignal.confidence}% ${paritySignal.recommendedSide}`
+                  : cursorParity
+                  ? `CURSOR ${cursorParity}`
                   : 'PARITY LIVE'
                 : isMatchedReadySignal
                 ? `${signal.confidence}% READY`
@@ -1001,7 +984,7 @@ export default function ManualTraderTab() {
             <span className="config-label">{isEvenOddMode ? 'Parity Skew' : 'Target Digit'}</span>
             <span className="config-value highlight-digit">
               {isEvenOddMode
-                ? `E ${paritySummary.evenPct}% / O ${paritySummary.oddPct}%`
+                ? `E ${paritySignal?.evenPct ?? 50}% / O ${paritySignal?.oddPct ?? 50}%`
                 : `${targetDigit} ${isDigitArmed ? `(Armed: ${armedDigit})` : '(Un-armed)'}`}
             </span>
           </div>
@@ -1076,7 +1059,7 @@ export default function ManualTraderTab() {
                         cursor: 'not-allowed',
                         boxShadow: 'none',
                       }
-                    : paritySummary.suggestedSide === 'EVEN'
+                    : paritySignal?.recommendedSide === 'EVEN'
                     ? {
                         outline: '2px solid rgba(0, 240, 255, 0.85)',
                         boxShadow: '0 0 16px rgba(0, 240, 255, 0.45)',
@@ -1086,7 +1069,7 @@ export default function ManualTraderTab() {
                 className="manual-trader-btn manual-trader-btn--over"
               >
                 <span className="manual-trader-btn-label">Purchase Even ({contractDuration} Ticks)</span>
-                <span className="manual-trader-btn-main">EVEN ({paritySummary.evenPct}%)</span>
+                <span className="manual-trader-btn-main">EVEN ({paritySignal?.evenPct ?? 50}%)</span>
                 <span className="manual-trader-btn-payout">0 · 2 · 4 · 6 · 8</span>
               </button>
 
@@ -1102,7 +1085,7 @@ export default function ManualTraderTab() {
                         cursor: 'not-allowed',
                         boxShadow: 'none',
                       }
-                    : paritySummary.suggestedSide === 'ODD'
+                    : paritySignal?.recommendedSide === 'ODD'
                     ? {
                         outline: '2px solid rgba(251, 113, 133, 0.85)',
                         boxShadow: '0 0 16px rgba(244, 63, 94, 0.45)',
@@ -1112,7 +1095,7 @@ export default function ManualTraderTab() {
                 className="manual-trader-btn manual-trader-btn--under"
               >
                 <span className="manual-trader-btn-label">Purchase Odd ({contractDuration} Ticks)</span>
-                <span className="manual-trader-btn-main">ODD ({paritySummary.oddPct}%)</span>
+                <span className="manual-trader-btn-main">ODD ({paritySignal?.oddPct ?? 50}%)</span>
                 <span className="manual-trader-btn-payout">1 · 3 · 5 · 7 · 9</span>
               </button>
             </>
