@@ -106,10 +106,41 @@ const getBlocklyNumberVar = (
     }
 };
 
-const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
+/**
+ * Shared XML shell so all 7 bots inherit identical risk management,
+ * 3-run split deficit recovery, cooldowns, and AudioAlerts block IDs.
+ */
+const wrapDbotStrategyXml = ({
+    tradeTypeCategory,
+    tradeType,
+    contractType,
+    symbol,
+    duration = 1,
+    hasPrediction = false,
+    initialPrediction = 1,
+    extraVariablesXml = '',
+    extraInitXml = '',
+    beforePurchaseXml,
+    onWinExtraXml = '',
+    onLossExtraXml = '',
+}: {
+    tradeTypeCategory: string;
+    tradeType: string;
+    contractType: string;
+    symbol: string;
+    duration?: number;
+    hasPrediction?: boolean;
+    initialPrediction?: number;
+    extraVariablesXml?: string;
+    extraInitXml?: string;
+    beforePurchaseXml: string;
+    onWinExtraXml?: string;
+    onLossExtraXml?: string;
+}) => {
     const safeSymbol = symbol && symbol.trim() ? symbol.trim() : 'R_10';
-    const safePrediction = Number.isInteger(predictionDigit) ? predictionDigit : 1;
+    const safePrediction = Number.isInteger(initialPrediction) ? initialPrediction : 1;
     const cooldownSeconds = safeSymbol.startsWith('1HZ') ? 3 : 6;
+
     return `<xml xmlns="https://developers.google.com/blockly/xml" is_dbot="true" collection="false">
   <variables>
     <variable id="var_stake">stake</variable>
@@ -125,6 +156,7 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
     <variable id="var_winStreak">winStreak</variable>
     <variable id="var_maxWinStreak">maxWinStreak</variable>
     <variable id="var_wasInRecovery">wasInRecovery</variable>
+    ${extraVariablesXml}
   </variables>
   <block type="trade_definition" id="trade_def_sniper" deletable="false" x="0" y="60">
     <statement name="TRADE_OPTIONS">
@@ -134,11 +166,11 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
         <field name="SYMBOL_LIST">${safeSymbol}</field>
         <next>
           <block type="trade_definition_tradetype" id="tradetype_sniper" deletable="false" movable="false">
-            <field name="TRADETYPECAT_LIST">digits</field>
-            <field name="TRADETYPE_LIST">overunder</field>
+            <field name="TRADETYPECAT_LIST">${tradeTypeCategory}</field>
+            <field name="TRADETYPE_LIST">${tradeType}</field>
             <next>
               <block type="trade_definition_contracttype" id="contracttype_sniper" deletable="false" movable="false">
-                <field name="TYPE_LIST">both</field>
+                <field name="TYPE_LIST">${contractType}</field>
                 <next>
                   <block type="trade_definition_candleinterval" id="candle_sniper" deletable="false" movable="false">
                     <field name="CANDLEINTERVAL_LIST">60</field>
@@ -212,6 +244,7 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                                                       <block type="variables_set" id="init_was_in_recovery">
                                                         <field name="VAR" id="var_wasInRecovery">wasInRecovery</field>
                                                         <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                                        ${extraInitXml}
                                                       </block>
                                                     </next>
                                                   </block>
@@ -240,19 +273,21 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
     </statement>
     <statement name="SUBMARKET">
       <block type="trade_definition_tradeoptions" id="opts_single_sniper">
-        <mutation xmlns="http://www.w3.org/1999/xhtml" has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
+        <mutation xmlns="http://www.w3.org/1999/xhtml" has_first_barrier="false" has_second_barrier="false" has_prediction="${hasPrediction ? 'true' : 'false'}"></mutation>
         <field name="DURATIONTYPE_LIST">t</field>
-        <value name="DURATION"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+        <value name="DURATION"><shadow type="math_number"><field name="NUM">${duration}</field></shadow></value>
         <value name="AMOUNT"><block type="variables_get"><field name="VAR" id="var_currentStake">currentStake</field></block></value>
-        <value name="PREDICTION"><block type="variables_get"><field name="VAR" id="var_predictionDigit">predictionDigit</field></block></value>
+        ${
+            hasPrediction
+                ? `<value name="PREDICTION"><block type="variables_get"><field name="VAR" id="var_predictionDigit">predictionDigit</field></block></value>`
+                : ''
+        }
       </block>
     </statement>
   </block>
   <block type="before_purchase" id="before_sniper" deletable="false" x="0" y="760">
     <statement name="BEFOREPURCHASE_STACK">
-      <block type="purchase" id="buy_over_sniper">
-        <field name="PURCHASE_LIST">DIGITOVER</field>
-      </block>
+      ${beforePurchaseXml}
     </statement>
   </block>
   <block type="after_purchase" id="after_sniper" x="760" y="60">
@@ -308,6 +343,7 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                                           <block type="variables_set" id="reset_runs_zero">
                                             <field name="VAR" id="var_recoveryRunsLeft">recoveryRunsLeft</field>
                                             <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                                            ${onWinExtraXml}
                                           </block>
                                         </next>
                                       </block>
@@ -419,6 +455,7 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
                                                 </next>
                                               </block>
                                             </statement>
+                                            ${onLossExtraXml}
                                           </block>
                                         </next>
                                       </block>
@@ -542,6 +579,435 @@ const buildSplitSniperXml = (symbol: string, predictionDigit = 1) => {
     </statement>
   </block>
 </xml>`;
+};
+
+/**
+ * Dispatcher for all 7 Free Bots
+ */
+const buildFreeBotXml = (strategyId: string, symbol: string, predictionDigit = 1): string => {
+    switch (strategyId) {
+        // BOT 1 & BOT 4: Split Snipers (Over 1 / Over 2)
+        case 'strat_1':
+        case 'strat_4':
+            return wrapDbotStrategyXml({
+                tradeTypeCategory: 'digits',
+                tradeType: 'overunder',
+                contractType: 'both',
+                symbol,
+                duration: 1,
+                hasPrediction: true,
+                initialPrediction: predictionDigit,
+                beforePurchaseXml: `
+                  <block type="purchase" id="buy_over_sniper">
+                    <field name="PURCHASE_LIST">DIGITOVER</field>
+                  </block>`,
+            });
+
+        // BOT 6: Over 1 -> 1st Loss Under 7 -> 2nd Consecutive Loss Under 8
+        case 'strat_6':
+            return wrapDbotStrategyXml({
+                tradeTypeCategory: 'digits',
+                tradeType: 'overunder',
+                contractType: 'both',
+                symbol,
+                duration: 1,
+                hasPrediction: true,
+                initialPrediction: 1,
+                extraVariablesXml: `<variable id="var_recoveryMode">recoveryMode</variable>`,
+                extraInitXml: `
+                  <next>
+                    <block type="variables_set" id="init_recovery_mode">
+                      <field name="VAR" id="var_recoveryMode">recoveryMode</field>
+                      <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                    </block>
+                  </next>`,
+                beforePurchaseXml: `
+                  <block type="controls_if" id="branch_recovery_mode">
+                    <mutation xmlns="http://www.w3.org/1999/xhtml" else="1"></mutation>
+                    <value name="IF0">
+                      <block type="logic_compare">
+                        <field name="OP">EQ</field>
+                        <value name="A"><block type="variables_get"><field name="VAR" id="var_recoveryMode">recoveryMode</field></block></value>
+                        <value name="B"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                      </block>
+                    </value>
+                    <statement name="DO0">
+                      <block type="purchase" id="buy_over_1_primary">
+                        <field name="PURCHASE_LIST">DIGITOVER</field>
+                      </block>
+                    </statement>
+                    <statement name="ELSE">
+                      <block type="purchase" id="buy_under_recovery">
+                        <field name="PURCHASE_LIST">DIGITUNDER</field>
+                      </block>
+                    </statement>
+                  </block>`,
+                onWinExtraXml: `
+                  <next>
+                    <block type="variables_set" id="reset_recovery_mode_win">
+                      <field name="VAR" id="var_recoveryMode">recoveryMode</field>
+                      <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                      <next>
+                        <block type="variables_set" id="reset_pred_to_1_win">
+                          <field name="VAR" id="var_predictionDigit">predictionDigit</field>
+                          <value name="VALUE"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+                        </block>
+                      </next>
+                    </block>
+                  </next>`,
+                onLossExtraXml: `
+                  <next>
+                    <block type="controls_if" id="switch_under_7_or_8">
+                      <mutation xmlns="http://www.w3.org/1999/xhtml" else="1"></mutation>
+                      <value name="IF0">
+                        <block type="logic_compare">
+                          <field name="OP">EQ</field>
+                          <value name="A"><block type="variables_get"><field name="VAR" id="var_lossStreak">lossStreak</field></block></value>
+                          <value name="B"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+                        </block>
+                      </value>
+                      <statement name="DO0">
+                        <block type="variables_set" id="set_mode_1">
+                          <field name="VAR" id="var_recoveryMode">recoveryMode</field>
+                          <value name="VALUE"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+                          <next>
+                            <block type="variables_set" id="set_pred_under_7">
+                              <field name="VAR" id="var_predictionDigit">predictionDigit</field>
+                              <value name="VALUE"><shadow type="math_number"><field name="NUM">7</field></shadow></value>
+                            </block>
+                          </next>
+                        </block>
+                      </statement>
+                      <statement name="ELSE">
+                        <block type="variables_set" id="set_mode_2">
+                          <field name="VAR" id="var_recoveryMode">recoveryMode</field>
+                          <value name="VALUE"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+                          <next>
+                            <block type="variables_set" id="set_pred_under_8">
+                              <field name="VAR" id="var_predictionDigit">predictionDigit</field>
+                              <value name="VALUE"><shadow type="math_number"><field name="NUM">8</field></shadow></value>
+                            </block>
+                          </next>
+                        </block>
+                      </statement>
+                    </block>
+                  </next>`,
+            });
+
+        // BOT 2: Bollinger Band Squeeze (20-tick SMA +/- 2 StdDev Breakout)
+        case 'strat_2':
+            return wrapDbotStrategyXml({
+                tradeTypeCategory: 'callput',
+                tradeType: 'callput',
+                contractType: 'both',
+                symbol,
+                duration: 5,
+                hasPrediction: false,
+                extraVariablesXml: `
+                  <variable id="var_bbMean">bbMean</variable>
+                  <variable id="var_bbStd">bbStd</variable>`,
+                beforePurchaseXml: `
+                  <block type="variables_set" id="calc_bb_mean">
+                    <field name="VAR" id="var_bbMean">bbMean</field>
+                    <value name="VALUE">
+                      <block type="sma">
+                        <value name="INPUT"><block type="ticks"></block></value>
+                        <value name="PERIOD"><shadow type="math_number"><field name="NUM">20</field></shadow></value>
+                      </block>
+                    </value>
+                    <next>
+                      <block type="variables_set" id="calc_bb_std">
+                        <field name="VAR" id="var_bbStd">bbStd</field>
+                        <value name="VALUE">
+                          <block type="math_on_list">
+                            <mutation op="STD_DEV"></mutation>
+                            <field name="OP">STD_DEV</field>
+                            <value name="LIST">
+                              <block type="lists_getSublist">
+                                <mutation at1="true" at2="false"></mutation>
+                                <field name="WHERE1">FROM_END</field>
+                                <field name="WHERE2">LAST</field>
+                                <value name="LIST"><block type="ticks"></block></value>
+                                <value name="AT1"><shadow type="math_number"><field name="NUM">20</field></shadow></value>
+                              </block>
+                            </value>
+                          </block>
+                        </value>
+                        <next>
+                          <block type="controls_if" id="bb_breakout_branch">
+                            <mutation xmlns="http://www.w3.org/1999/xhtml" elseif="1"></mutation>
+                            <value name="IF0">
+                              <block type="logic_compare">
+                                <field name="OP">GT</field>
+                                <value name="A"><block type="tick"></block></value>
+                                <value name="B">
+                                  <block type="math_arithmetic">
+                                    <field name="OP">ADD</field>
+                                    <value name="A"><block type="variables_get"><field name="VAR" id="var_bbMean">bbMean</field></block></value>
+                                    <value name="B">
+                                      <block type="math_arithmetic">
+                                        <field name="OP">MULTIPLY</field>
+                                        <value name="A"><block type="variables_get"><field name="VAR" id="var_bbStd">bbStd</field></block></value>
+                                        <value name="B"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+                                      </block>
+                                    </value>
+                                  </block>
+                                </value>
+                              </block>
+                            </value>
+                            <statement name="DO0">
+                              <block type="purchase" id="buy_bb_call">
+                                <field name="PURCHASE_LIST">CALL</field>
+                              </block>
+                            </statement>
+                            <value name="IF1">
+                              <block type="logic_compare">
+                                <field name="OP">LT</field>
+                                <value name="A"><block type="tick"></block></value>
+                                <value name="B">
+                                  <block type="math_arithmetic">
+                                    <field name="OP">MINUS</field>
+                                    <value name="A"><block type="variables_get"><field name="VAR" id="var_bbMean">bbMean</field></block></value>
+                                    <value name="B">
+                                      <block type="math_arithmetic">
+                                        <field name="OP">MULTIPLY</field>
+                                        <value name="A"><block type="variables_get"><field name="VAR" id="var_bbStd">bbStd</field></block></value>
+                                        <value name="B"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+                                      </block>
+                                    </value>
+                                  </block>
+                                </value>
+                              </block>
+                            </value>
+                            <statement name="DO1">
+                              <block type="purchase" id="buy_bb_put">
+                                <field name="PURCHASE_LIST">PUT</field>
+                              </block>
+                            </statement>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>`,
+            });
+
+        // BOT 3: Only Ups / Only Downs Momentum (2-Tick Run Continuation)
+        case 'strat_3':
+            return wrapDbotStrategyXml({
+                tradeTypeCategory: 'callput',
+                tradeType: 'runs',
+                contractType: 'both',
+                symbol,
+                duration: 2,
+                hasPrediction: false,
+                extraVariablesXml: `<variable id="var_lastTick">lastTick</variable>`,
+                extraInitXml: `
+                  <next>
+                    <block type="variables_set" id="init_last_tick_runs">
+                      <field name="VAR" id="var_lastTick">lastTick</field>
+                      <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                    </block>
+                  </next>`,
+                beforePurchaseXml: `
+                  <block type="controls_if" id="check_last_tick_init_runs">
+                    <value name="IF0">
+                      <block type="logic_compare">
+                        <field name="OP">GT</field>
+                        <value name="A"><block type="variables_get"><field name="VAR" id="var_lastTick">lastTick</field></block></value>
+                        <value name="B"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                      </block>
+                    </value>
+                    <statement name="DO0">
+                      <block type="controls_if" id="runs_direction_branch">
+                        <mutation xmlns="http://www.w3.org/1999/xhtml" elseif="1"></mutation>
+                        <value name="IF0">
+                          <block type="logic_compare">
+                            <field name="OP">GT</field>
+                            <value name="A"><block type="tick"></block></value>
+                            <value name="B"><block type="variables_get"><field name="VAR" id="var_lastTick">lastTick</field></block></value>
+                          </block>
+                        </value>
+                        <statement name="DO0">
+                          <block type="variables_set" id="update_tick_up">
+                            <field name="VAR" id="var_lastTick">lastTick</field>
+                            <value name="VALUE"><block type="tick"></block></value>
+                            <next>
+                              <block type="purchase" id="buy_run_high">
+                                <field name="PURCHASE_LIST">RUNHIGH</field>
+                              </block>
+                            </next>
+                          </block>
+                        </statement>
+                        <value name="IF1">
+                          <block type="logic_compare">
+                            <field name="OP">LT</field>
+                            <value name="A"><block type="tick"></block></value>
+                            <value name="B"><block type="variables_get"><field name="VAR" id="var_lastTick">lastTick</field></block></value>
+                          </block>
+                        </value>
+                        <statement name="DO1">
+                          <block type="variables_set" id="update_tick_down">
+                            <field name="VAR" id="var_lastTick">lastTick</field>
+                            <value name="VALUE"><block type="tick"></block></value>
+                            <next>
+                              <block type="purchase" id="buy_run_low">
+                                <field name="PURCHASE_LIST">RUNLOW</field>
+                              </block>
+                            </next>
+                          </block>
+                        </statement>
+                      </block>
+                    </statement>
+                    <next>
+                      <block type="variables_set" id="store_first_tick_runs">
+                        <field name="VAR" id="var_lastTick">lastTick</field>
+                        <value name="VALUE"><block type="tick"></block></value>
+                      </block>
+                    </next>
+                  </block>`,
+            });
+
+        // BOT 5: Even Botter Strategy (2 Consecutive Odd Digits -> Buy DIGITEVEN)
+        case 'strat_5':
+            return wrapDbotStrategyXml({
+                tradeTypeCategory: 'digits',
+                tradeType: 'evenodd',
+                contractType: 'both',
+                symbol,
+                duration: 1,
+                hasPrediction: false,
+                extraVariablesXml: `<variable id="var_oddStreak">oddStreak</variable>`,
+                extraInitXml: `
+                  <next>
+                    <block type="variables_set" id="init_odd_streak">
+                      <field name="VAR" id="var_oddStreak">oddStreak</field>
+                      <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                    </block>
+                  </next>`,
+                beforePurchaseXml: `
+                  <block type="controls_if" id="check_last_digit_odd">
+                    <mutation xmlns="http://www.w3.org/1999/xhtml" else="1"></mutation>
+                    <value name="IF0">
+                      <block type="math_number_property">
+                        <mutation divisor_input="false"></mutation>
+                        <field name="PROPERTY">ODD</field>
+                        <value name="NUMBER_TO_CHECK"><block type="last_digit"></block></value>
+                      </block>
+                    </value>
+                    <statement name="DO0">
+                      <block type="math_change" id="inc_odd_streak">
+                        <field name="VAR" id="var_oddStreak">oddStreak</field>
+                        <value name="DELTA"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+                      </block>
+                    </statement>
+                    <statement name="ELSE">
+                      <block type="variables_set" id="reset_odd_streak">
+                        <field name="VAR" id="var_oddStreak">oddStreak</field>
+                        <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                      </block>
+                    </statement>
+                    <next>
+                      <block type="controls_if" id="trigger_even_entry">
+                        <value name="IF0">
+                          <block type="logic_compare">
+                            <field name="OP">GTE</field>
+                            <value name="A"><block type="variables_get"><field name="VAR" id="var_oddStreak">oddStreak</field></block></value>
+                            <value name="B"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+                          </block>
+                        </value>
+                        <statement name="DO0">
+                          <block type="variables_set" id="reset_odd_before_buy">
+                            <field name="VAR" id="var_oddStreak">oddStreak</field>
+                            <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                            <next>
+                              <block type="purchase" id="buy_digit_even">
+                                <field name="PURCHASE_LIST">DIGITEVEN</field>
+                              </block>
+                            </next>
+                          </block>
+                        </statement>
+                      </block>
+                    </next>
+                  </block>`,
+            });
+
+        // BOT 7: Rise and Fall Copier (Mirrors Immediate Tick Direction)
+        case 'strat_7':
+        default:
+            return wrapDbotStrategyXml({
+                tradeTypeCategory: 'callput',
+                tradeType: 'callput',
+                contractType: 'both',
+                symbol,
+                duration: 1,
+                hasPrediction: false,
+                extraVariablesXml: `<variable id="var_prevTick">prevTick</variable>`,
+                extraInitXml: `
+                  <next>
+                    <block type="variables_set" id="init_prev_tick_copier">
+                      <field name="VAR" id="var_prevTick">prevTick</field>
+                      <value name="VALUE"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                    </block>
+                  </next>`,
+                beforePurchaseXml: `
+                  <block type="controls_if" id="check_prev_tick_copier">
+                    <value name="IF0">
+                      <block type="logic_compare">
+                        <field name="OP">GT</field>
+                        <value name="A"><block type="variables_get"><field name="VAR" id="var_prevTick">prevTick</field></block></value>
+                        <value name="B"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+                      </block>
+                    </value>
+                    <statement name="DO0">
+                      <block type="controls_if" id="copier_call_put_branch">
+                        <mutation xmlns="http://www.w3.org/1999/xhtml" elseif="1"></mutation>
+                        <value name="IF0">
+                          <block type="logic_compare">
+                            <field name="OP">GT</field>
+                            <value name="A"><block type="tick"></block></value>
+                            <value name="B"><block type="variables_get"><field name="VAR" id="var_prevTick">prevTick</field></block></value>
+                          </block>
+                        </value>
+                        <statement name="DO0">
+                          <block type="variables_set" id="save_tick_call">
+                            <field name="VAR" id="var_prevTick">prevTick</field>
+                            <value name="VALUE"><block type="tick"></block></value>
+                            <next>
+                              <block type="purchase" id="buy_copier_call">
+                                <field name="PURCHASE_LIST">CALL</field>
+                              </block>
+                            </next>
+                          </block>
+                        </statement>
+                        <value name="IF1">
+                          <block type="logic_compare">
+                            <field name="OP">LT</field>
+                            <value name="A"><block type="tick"></block></value>
+                            <value name="B"><block type="variables_get"><field name="VAR" id="var_prevTick">prevTick</field></block></value>
+                          </block>
+                        </value>
+                        <statement name="DO1">
+                          <block type="variables_set" id="save_tick_put">
+                            <field name="VAR" id="var_prevTick">prevTick</field>
+                            <value name="VALUE"><block type="tick"></block></value>
+                            <next>
+                              <block type="purchase" id="buy_copier_put">
+                                <field name="PURCHASE_LIST">PUT</field>
+                              </block>
+                            </next>
+                          </block>
+                        </statement>
+                      </block>
+                    </statement>
+                    <next>
+                      <block type="variables_set" id="init_first_tick_copier">
+                        <field name="VAR" id="var_prevTick">prevTick</field>
+                        <value name="VALUE"><block type="tick"></block></value>
+                      </block>
+                    </next>
+                  </block>`,
+            });
+    }
 };
 
 const MASTER_MANUAL_TOKEN = process.env.PUBLIC_MASTER_MANUAL_TOKEN || '';
@@ -899,16 +1365,20 @@ const AppWrapper = observer(() => {
         {
             id: 'strat_2',
             strategyName: 'Bollinger Band Squeeze',
-            contractType: 'CALL',
+            contractType: 'CALL / PUT',
+            barrierLabel: '20-Tick BB (2σ)',
+            durationLabel: '5 ticks',
             confidence: '79%',
-            comingSoon: true,
+            comingSoon: false,
         },
         {
             id: 'strat_3',
             strategyName: 'Only Ups / Only Downs Momentum',
-            contractType: 'CALL',
+            contractType: 'RUNHIGH / RUNLOW',
+            barrierLabel: '2-Tick Trend Run',
+            durationLabel: '2 ticks',
             confidence: '91%',
-            comingSoon: true,
+            comingSoon: false,
         },
         {
             id: 'strat_4',
@@ -923,24 +1393,30 @@ const AppWrapper = observer(() => {
         {
             id: 'strat_5',
             strategyName: 'Even Botter Strategy',
-            contractType: 'EVEN',
+            contractType: 'DIGITEVEN',
+            barrierLabel: 'After 2 Odd Digits',
+            durationLabel: '1 tick',
             confidence: '82%',
-            comingSoon: true,
+            comingSoon: false,
         },
         {
             id: 'strat_6',
-            strategyName: 'Over 1, Recovery Under 7',
-            contractType: 'DIGITOVER',
-            barrierLabel: 'Over 1 Under 7',
+            strategyName: 'Over 1, Recovery Under 7 / Under 8',
+            contractType: 'DIGITOVER / UNDER',
+            barrierLabel: 'Over 1 → U7 → U8',
+            durationLabel: '1 tick',
+            prediction: 1,
             confidence: '85%',
-            comingSoon: true,
+            comingSoon: false,
         },
         {
             id: 'strat_7',
             strategyName: 'Rise and Fall Copier',
-            contractType: 'CALL',
+            contractType: 'CALL / PUT',
+            barrierLabel: 'Tick Momentum Mirror',
+            durationLabel: '1 tick',
             confidence: '90%',
-            comingSoon: true,
+            comingSoon: false,
         },
     ]);
 
@@ -1202,13 +1678,14 @@ const AppWrapper = observer(() => {
 
     const injectCustomFreeBotXml = React.useCallback(
         async (
+            strategyId: string,
             symbol: string,
             prediction = 1,
             strategyName = 'Over 1 Under 8 - 3 Run Split Sniper'
         ): Promise<boolean> => {
             try {
                 const safeSymbol = symbol && symbol.trim() ? symbol.trim() : 'R_10';
-                const xmlText = buildSplitSniperXml(safeSymbol, prediction);
+                const xmlText = buildFreeBotXml(strategyId, safeSymbol, prediction);
                 const Blockly = (window as any).Blockly;
                 const workspace =
                     Blockly?.derivWorkspace ||
@@ -1224,7 +1701,7 @@ const AppWrapper = observer(() => {
                 const lm = load_modal as any;
                 if (typeof lm?.loadStrategyToWorkspace === 'function') {
                     await lm.loadStrategyToWorkspace({
-                        id: `free_bot_${Date.now()}`,
+                        id: `free_bot_${strategyId}_${Date.now()}`,
                         name: strategyName,
                         xml: xmlText,
                         save_type: 'unsaved',
@@ -1253,7 +1730,7 @@ const AppWrapper = observer(() => {
 
                 return false;
             } catch (e) {
-                console.error('[FreeBots] Failed to inject custom Split Sniper XML:', e);
+                console.error('[FreeBots] Failed to inject Free Bot XML:', e);
                 return false;
             }
         },
@@ -1273,6 +1750,7 @@ const AppWrapper = observer(() => {
             try {
                 if (cancelled) return;
                 const loaded = await injectCustomFreeBotXml(
+                    pending_free_bot_load.id,
                     pending_free_bot_load.symbol,
                     pending_free_bot_load.prediction,
                     pending_free_bot_load.strategyName
@@ -1290,6 +1768,7 @@ const AppWrapper = observer(() => {
                                 ?.some((b: any) => b?.id === 'trade_def_sniper');
                             if (!survived) {
                                 await injectCustomFreeBotXml(
+                                    pending_free_bot_load.id,
                                     pending_free_bot_load.symbol,
                                     pending_free_bot_load.prediction,
                                     pending_free_bot_load.strategyName
